@@ -1,0 +1,11 @@
+# Provided data (download separately, see README)
+data/*
+!data/.gitkeep
+
+# Generated artifacts
+outputs/
+*.csv
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
