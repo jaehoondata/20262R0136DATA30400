@@ -1,0 +1,19 @@
+{
+  "stem": true,
+  "k1": 1.6,
+  "b": {
+    "title": 1.0,
+    "store": 0.3,
+    "features": 1.0,
+    "description": 1.0
+  },
+  "field_weights": {
+    "title": 4,
+    "store": 1,
+    "features": 1.5,
+    "description": 0.25
+  },
+  "tf_mode": "log",
+  "review_idf_alpha": 1.0,
+  "agg": "concat"
+}
