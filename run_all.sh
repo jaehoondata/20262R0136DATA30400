@@ -9,3 +9,4 @@ DATA_DIR="${2:-data}"
 
 python scripts/make_split.py --data_dir "$DATA_DIR"
 python scripts/run_bm25.py --data_dir "$DATA_DIR" --student_id "$STUDENT_ID"
+python scripts/run_dense.py --data_dir "$DATA_DIR" --student_id "$STUDENT_ID"

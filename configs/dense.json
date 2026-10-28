@@ -1,0 +1,9 @@
+{
+  "model": "intfloat/e5-large-v2",
+  "doc_name": "tsfd",
+  "doc_fields": ["title", "store", "features", "description"],
+  "doc_max_length": 256,
+  "query_max_length": 512,
+  "hybrid_mode": "z",
+  "hybrid_weights": [1.0, 1.0]
+}
