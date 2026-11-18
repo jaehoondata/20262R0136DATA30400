@@ -6,11 +6,9 @@ from transformers import AutoModel, AutoTokenizer
 
 _TAG = re.compile(r"<[^>]+>")
 
-# Pooling and input prefixes each model was trained with (see experiment log for the training-data check)
+# Pooling and input prefixes each model was trained with. Only checkpoints whose training data is documented and
+# free of Amazon QA/retrieval data are listed (see README).
 MODEL_SPECS = {
-    "intfloat/e5-small-v2": {"pooling": "mean", "query_prefix": "query: ", "doc_prefix": "passage: "},
-    "intfloat/e5-base-v2": {"pooling": "mean", "query_prefix": "query: ", "doc_prefix": "passage: "},
-    "intfloat/e5-large-v2": {"pooling": "mean", "query_prefix": "query: ", "doc_prefix": "passage: "},
     "facebook/contriever-msmarco": {"pooling": "mean", "query_prefix": "", "doc_prefix": ""},
     "sentence-transformers/msmarco-distilbert-base-tas-b": {"pooling": "cls", "query_prefix": "", "doc_prefix": ""},
 }

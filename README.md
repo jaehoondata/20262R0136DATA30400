@@ -29,19 +29,21 @@ bash run_all.sh <studentID>
 |------|--------|--------|
 | Fixed train/dev split (seed 42, 4,000 dev instances) | `scripts/make_split.py` | `splits/split_seed42.json` |
 | BM25 retrieval with the tuned config `configs/bm25.json` | `scripts/run_bm25.py` | `outputs/bm25/` (top-200 candidates, metrics, `<studentID>_final.csv`) |
-| Zero-shot dense retrieval (`intfloat/e5-large-v2`) and its BM25 hybrid, config `configs/dense.json` | `scripts/run_dense.py` | `outputs/dense_e5-large-v2/`, `outputs/hybrid/` |
+| Zero-shot dense retrieval (`facebook/contriever-msmarco`) and its BM25 hybrid, config `configs/dense.json` | `scripts/run_dense.py` | `outputs/dense_contriever-msmarco/`, `outputs/hybrid/` |
 
 Dense encoding runs on CUDA, Apple MPS, or CPU (auto-detected, fp16 on GPU). Inputs are padded to multiples of 64 tokens.
 
 ### Pretrained encoders and the Amazon-data rule
 
-Only encoders whose training data contains no Amazon product data are used:
+A checkpoint is used only if its own model card or paper documents its training data, and that data has no Amazon
+data used for retrieval or QA objectives:
 
-| Model | Training data | Used |
-|-------|---------------|------|
-| `intfloat/e5-*-v2` | CCPairs (Reddit, StackExchange, Wikipedia, S2ORC, CommonCrawl, news, ...) + MS MARCO, NQ, NLI | yes |
-| `facebook/contriever-msmarco` | CCNet + Wikipedia, MS MARCO | compared only |
-| `sentence-transformers/msmarco-distilbert-base-tas-b` | MS MARCO | compared only |
+| Model | Training data (source) | Used |
+|-------|------------------------|------|
+| `facebook/contriever-msmarco` | Unsupervised contrastive training on CCNet + Wikipedia, then MS MARCO ([paper](https://arxiv.org/abs/2112.09118)) | yes |
+| `sentence-transformers/msmarco-distilbert-base-tas-b` | DistilBERT trained on MS MARCO ([paper](https://arxiv.org/abs/2104.06967)) | compared only |
+| `intfloat/e5-*-v2` | not documented (the card only says "larger and more diverse text pair datasets"); ruled out by the TA | no |
+| `intfloat/e5-base`, `e5-large` (v1) | [paper](https://arxiv.org/abs/2212.03533) lists the data, but its "Others" subset comes from a collection that also holds Amazon QA | no |
 | `sentence-transformers/all-*` | training file list includes `amazon-qa-train-pairs` | no |
 | `thenlper/gte-*` | pre-training includes Amazon QA and Amazon reviews | no |
 | `BAAI/bge-*-en-v1.5` | English training sources not disclosed | no |
@@ -65,5 +67,5 @@ on dev and a held-out check set (logs: `outputs/dense_zeroshot*.tsv`).
 | Method | dev R@10 | dev R@100 | untuned train-16k R@10 |
 |--------|----------|-----------|------------------------|
 | BM25 (tuned) | 0.5345 | 0.8482 | 0.5361 |
-| Dense zero-shot (E5-large-v2) | 0.5733 | 0.8800 | 0.5763 |
-| BM25 + dense hybrid (z-score, 1:1) | 0.6188 | 0.8980 | 0.6279 |
+| Dense zero-shot (Contriever-msmarco) | 0.4328 | 0.7890 | 0.4291 |
+| BM25 + dense hybrid (z-score, 1:0.5) | 0.5603 | 0.8688 | 0.5644 |

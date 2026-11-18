@@ -45,7 +45,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data_dir", default="data")
     ap.add_argument("--split", default="splits/split_seed42.json")
-    ap.add_argument("--models", default="intfloat/e5-base-v2,facebook/contriever-msmarco,"
+    ap.add_argument("--models", default="facebook/contriever-msmarco,"
                                         "sentence-transformers/msmarco-distilbert-base-tas-b")
     ap.add_argument("--bm25_dir", default="outputs/bm25")
     ap.add_argument("--out_dir", default="outputs/dense")
