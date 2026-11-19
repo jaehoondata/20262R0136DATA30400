@@ -1,4 +1,6 @@
+import json
 import re
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -31,10 +33,28 @@ def doc_text(item, fields):
     return " | ".join(clean(item[f]) for f in fields if item.get(f))
 
 
+def query_text(instance):
+    """The five reviews of an instance joined into one query."""
+    return " ".join(clean(r["text"]) for r in instance["reviews"])
+
+
+def load_spec(name):
+    """Pooling/prefix spec of a hub model, or of a fine-tuned checkpoint directory (its encoder_spec.json)."""
+    path = Path(name) / "encoder_spec.json"
+    return json.loads(path.read_text()) if path.exists() else MODEL_SPECS[name]
+
+
+def pool(hidden, mask, pooling):
+    if pooling == "cls":
+        return hidden[:, 0]
+    mask = mask.unsqueeze(-1).to(hidden.dtype)
+    return (hidden * mask).sum(1) / mask.sum(1)
+
+
 class Encoder:
     def __init__(self, name, device=None, fp16=True, max_length=256):
         self.name = name
-        self.spec = MODEL_SPECS[name]
+        self.spec = load_spec(name)
         self.device = device or get_device()
         self.tok = AutoTokenizer.from_pretrained(name)
         self.model = AutoModel.from_pretrained(name).to(self.device).eval()
@@ -56,12 +76,7 @@ class Encoder:
             batch = self.tok([texts[i] for i in idx], padding=True, truncation=True, pad_to_multiple_of=64,
                              max_length=self.max_length, return_tensors="pt").to(self.device)
             hidden = self.model(**batch).last_hidden_state
-            if self.spec["pooling"] == "cls":
-                emb = hidden[:, 0]
-            else:
-                mask = batch["attention_mask"].unsqueeze(-1).to(hidden.dtype)
-                emb = (hidden * mask).sum(1) / mask.sum(1)
-            emb = emb.float()
+            emb = pool(hidden, batch["attention_mask"], self.spec["pooling"]).float()
             if normalize:
                 emb = torch.nn.functional.normalize(emb, dim=-1)
             out[idx] = emb.cpu().numpy()

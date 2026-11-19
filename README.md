@@ -30,6 +30,7 @@ bash run_all.sh <studentID>
 | Fixed train/dev split (seed 42, 4,000 dev instances) | `scripts/make_split.py` | `splits/split_seed42.json` |
 | BM25 retrieval with the tuned config `configs/bm25.json` | `scripts/run_bm25.py` | `outputs/bm25/` (top-200 candidates, metrics, `<studentID>_final.csv`) |
 | Zero-shot dense retrieval (`facebook/contriever-msmarco`) and its BM25 hybrid, config `configs/dense.json` | `scripts/run_dense.py` | `outputs/dense_contriever-msmarco/`, `outputs/hybrid/` |
+| Bi-encoder fine-tuning of Contriever-msmarco (in-batch + hard negatives from the hybrid candidates), config `configs/ft_dense.json`; not in `run_all.sh` yet | `scripts/train_dense.py --train_on {train16k,all}` | `outputs/ft_dense/` (checkpoints, `eval.jsonl`) |
 
 Dense encoding runs on CUDA, Apple MPS, or CPU (auto-detected, fp16 on GPU). Inputs are padded to multiples of 64 tokens.
 
