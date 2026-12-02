@@ -1,0 +1,105 @@
+"""GPT-4o mini client for catalog expansion.
+
+Only product metadata from catalog.json is sent; review text never is. Every request is written to a JSONL log before
+it is sent and its response after, so the log holds all prompts, outputs and the total call count (limit: 1,000).
+"""
+import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+API = "https://api.openai.com/v1/chat/completions"
+MODEL = "gpt-4o-mini"
+CALL_LIMIT = 1000
+
+SYSTEM = ("You help build a product search index. For each product you predict the words real customers use when "
+          "they review it.")
+INSTRUCTIONS = """For each product below, return:
+- "keywords": 15 to 25 lowercase words or short phrases that customer reviews of this product would likely contain: \
+what people call this kind of product (everyday names and synonyms), what it is used for, who it is for, where or \
+when it is used, and the qualities reviewers usually comment on. Prefer terms that are not already in the title.
+- "review": one realistic customer review of 30 to 45 words, casual first person, specific to this product.
+
+Return a JSON object {"items": [{"id": "...", "keywords": ["..."], "review": "..."}]} with exactly one entry per \
+product, in the same order, with the same ids.
+
+Products:
+"""
+FIELD_CHARS = {"title": 200, "store": 40, "features": 400, "description": 300}
+
+
+def product_block(item):
+    lines = [f"id: {item['item_id']}"]
+    for field, limit in FIELD_CHARS.items():
+        text = " ".join((item.get(field) or "").split())[:limit]
+        if text:
+            lines.append(f"{field}: {text}")
+    return "\n".join(lines)
+
+
+def build_messages(items):
+    return [{"role": "system", "content": SYSTEM},
+            {"role": "user", "content": INSTRUCTIONS + "\n\n".join(product_block(x) for x in items)}]
+
+
+def parse_items(text, item_ids):
+    """{item_id: {"keywords": str, "review": str}} for the entries whose id belongs to the batch."""
+    try:
+        entries = json.loads(text)["items"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    wanted, out = set(item_ids), {}
+    for e in entries if isinstance(entries, list) else []:
+        if isinstance(e, dict) and e.get("id") in wanted and e["id"] not in out:
+            kw = e.get("keywords") or []
+            kw = ", ".join(str(k) for k in kw) if isinstance(kw, list) else str(kw)
+            out[e["id"]] = {"keywords": kw, "review": str(e.get("review") or "")}
+    return out
+
+
+class Client:
+    """Chat-completions client that refuses to exceed CALL_LIMIT requests in total across all runs of the log."""
+
+    def __init__(self, log_path, timeout=300):
+        self.key = os.environ["OPENAI_API_KEY"]
+        self.log_path = Path(log_path)
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.timeout = timeout
+        self.lock = threading.Lock()
+        self.calls = 0
+        if self.log_path.exists():
+            self.calls = sum(json.loads(line)["type"] == "request" for line in self.log_path.open())
+
+    def _log(self, record):
+        with self.log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def chat(self, messages, max_tokens=8000):
+        """Returns (call number, response text or None). A failed request still counts as a call."""
+        body = {"model": MODEL, "messages": messages, "temperature": 0, "seed": 42, "max_tokens": max_tokens,
+                "response_format": {"type": "json_object"}}
+        with self.lock:
+            if self.calls >= CALL_LIMIT:
+                raise RuntimeError(f"call limit of {CALL_LIMIT} reached")
+            self.calls += 1
+            n = self.calls
+            self._log({"type": "request", "call": n, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **body})
+        req = urllib.request.Request(API, json.dumps(body).encode(), {"Authorization": f"Bearer {self.key}",
+                                                                      "Content-Type": "application/json"})
+        record = {"type": "response", "call": n}
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                res = json.loads(r.read())
+            choice = res["choices"][0]
+            record.update(output=choice["message"]["content"], finish_reason=choice["finish_reason"],
+                          usage=res.get("usage"), system_fingerprint=res.get("system_fingerprint"))
+        except urllib.error.HTTPError as e:
+            record.update(output=None, error=f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}")
+        except Exception as e:  # timeouts, connection errors, malformed responses
+            record.update(output=None, error=f"{type(e).__name__}: {e}")
+        with self.lock:
+            self._log(record)
+        return n, record["output"]
