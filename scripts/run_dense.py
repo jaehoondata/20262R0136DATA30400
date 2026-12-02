@@ -1,6 +1,9 @@
-"""Zero-shot dense retrieval and its BM25 hybrid for all train/test instances: candidates, metrics, Kaggle CSVs.
+"""Dense retrieval and its BM25 hybrid for all train/test instances: candidates, metrics, Kaggle CSVs.
 
-Requires outputs/bm25/candidates_{train,test}.npz from scripts/run_bm25.py.
+Requires outputs/bm25/candidates_{train,test}.npz from scripts/run_bm25.py. By default the model of
+configs/dense.json (zero-shot Contriever) writes outputs/dense_<model>/ and outputs/hybrid/. With --model pointing
+to a fine-tuned checkpoint (scripts/train_dense.py) and --name, it writes outputs/dense_<name>/ and
+outputs/hybrid_<name>/ instead. Metrics of a checkpoint on the queries it was trained on are optimistic.
 """
 import argparse
 import json
@@ -53,16 +56,30 @@ def main():
     ap.add_argument("--bm25_dir", default="outputs/bm25")
     ap.add_argument("--student_id", default="studentID")
     ap.add_argument("--k", type=int, default=200)
+    ap.add_argument("--model", help="hub name or fine-tuned checkpoint dir; overrides the config")
+    ap.add_argument("--name", help="output name for --model (outputs/dense_<name>, outputs/hybrid_<name>)")
+    ap.add_argument("--hybrid_weight", type=float, help="dense weight in the hybrid; overrides the config")
     args = ap.parse_args()
     set_seed()
 
     cfg = json.loads(Path(args.config).read_text())
+    if args.model:
+        assert args.name, "--model needs --name"
+        cfg["model"] = args.model
+    if args.hybrid_weight is not None:
+        cfg["hybrid_weights"] = [1.0, args.hybrid_weight]
     catalog, train, test = load_all(args.data_dir)
     train_part, dev = load_split(train, args.split)
     item_ids = np.array([c["item_id"] for c in catalog])
     item_index = {iid: i for i, iid in enumerate(item_ids)}
-    short = cfg["model"].split("/")[-1]
+    short = args.name or cfg["model"].split("/")[-1]
     cache = Path("outputs/dense") / short
+    cache.mkdir(parents=True, exist_ok=True)
+    stamp = cache / "model.txt"  # embeddings cached under a name must come from one model only
+    if stamp.exists():
+        assert stamp.read_text() == cfg["model"], f"{cache} holds embeddings of {stamp.read_text()}; use another --name"
+    else:
+        stamp.write_text(cfg["model"])
     print("config:", cfg, flush=True)
 
     enc = Encoder(cfg["model"], max_length=cfg["doc_max_length"])
@@ -83,7 +100,7 @@ def main():
 
     common = (train, train_part, dev, test, item_ids, item_index, args.student_id, cfg)
     evaluate_and_save(Path(f"outputs/dense_{short}"), "dense", dense, *common)
-    evaluate_and_save(Path("outputs/hybrid"), "hybrid", hybrid, *common)
+    evaluate_and_save(Path(f"outputs/hybrid_{args.name}" if args.name else "outputs/hybrid"), "hybrid", hybrid, *common)
 
 
 if __name__ == "__main__":

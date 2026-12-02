@@ -6,9 +6,7 @@ Checkpoints go to <out_dir>/epoch<N>/ and <out_dir>/last/; --resume continues fr
 save_every_steps), so a stopped notebook can pick up where it left off.
 """
 import argparse
-import contextlib
 import json
-import shutil
 import sys
 import time
 from pathlib import Path
@@ -21,29 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data import load_all, load_split  # noqa: E402
 from src.dense import Encoder, doc_text, get_device, query_text  # noqa: E402
 from src.evaluate import format_metrics, metrics  # noqa: E402
-from src.finetune import BiEncoder, contrastive_loss, sample_negatives  # noqa: E402
+from src.finetune import (BiEncoder, autocast, candidates_for, contrastive_loss, load_state,  # noqa: E402
+                          sample_negatives, save_state)
 from src.fusion import dense_rank, fuse  # noqa: E402
 from src.utils import set_seed  # noqa: E402
-
-
-def candidates_for(path, instances):
-    c = np.load(path)
-    pos = {q: i for i, q in enumerate(c["query_ids"])}
-    rows = [pos[x["query_id"]] for x in instances]
-    return c["cand_idx"][rows], c["cand_score"][rows]
-
-
-def save_state(model, opt, sched, path, epoch, step):
-    """Write weights and optimizer state to a temp dir, then swap it in, so a crash never leaves a broken last/."""
-    tmp = path.with_name(path.name + ".tmp")
-    shutil.rmtree(tmp, ignore_errors=True)
-    model.save(tmp)
-    torch.save({"epoch": epoch, "step": step, "optimizer": opt.state_dict(), "scheduler": sched.state_dict(),
-                "torch_rng": torch.get_rng_state(),
-                "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None},
-               tmp / "trainer_state.pt")
-    shutil.rmtree(path, ignore_errors=True)
-    tmp.rename(path)
 
 
 def evaluate(ckpt, cfg, docs, queries, gold, bm25):
@@ -112,18 +91,8 @@ def main():
     sched = get_linear_schedule_with_warmup(opt, int(cfg["warmup_ratio"] * total), total)
     start_epoch = start_step = 0
     if resuming:
-        st = torch.load(last / "trainer_state.pt", map_location="cpu", weights_only=False)
-        opt.load_state_dict(st["optimizer"])
-        sched.load_state_dict(st["scheduler"])
-        start_epoch, start_step = st["epoch"], st["step"]
-        torch.set_rng_state(st["torch_rng"])
-        if st["cuda_rng"] is not None and torch.cuda.is_available():
-            torch.cuda.set_rng_state_all(st["cuda_rng"])
+        start_epoch, start_step = load_state(last, opt, sched)
         print(f"resumed from {last}: epoch {start_epoch + 1}, step {start_step}", flush=True)
-
-    def amp():
-        # bf16 autocast on CUDA (the L4 supports it); full precision elsewhere
-        return torch.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else contextlib.nullcontext()
 
     print(f"device {device} | {len(instances)} instances | batch {bs} + {cfg['hard_negatives']} hard negatives each "
           f"| {steps} steps/epoch x {cfg['epochs']} epochs", flush=True)
@@ -138,7 +107,7 @@ def main():
         for step in range(start_step if epoch == start_epoch else 0, steps):
             b = order[step * bs:(step + 1) * bs]
             doc_rows = np.concatenate([gold[b], negs[b].ravel()])
-            with amp():
+            with autocast(device):
                 q = model([queries[i] for i in b], "query", cfg["query_max_length"])
                 d = model([docs[j] for j in doc_rows], "doc", cfg["doc_max_length"])
             loss = contrastive_loss(q, d, torch.as_tensor(doc_rows, device=device), cfg["temperature"])

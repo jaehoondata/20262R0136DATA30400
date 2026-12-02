@@ -31,6 +31,9 @@ bash run_all.sh <studentID>
 | BM25 retrieval with the tuned config `configs/bm25.json` | `scripts/run_bm25.py` | `outputs/bm25/` (top-200 candidates, metrics, `<studentID>_final.csv`) |
 | Zero-shot dense retrieval (`facebook/contriever-msmarco`) and its BM25 hybrid, config `configs/dense.json` | `scripts/run_dense.py` | `outputs/dense_contriever-msmarco/`, `outputs/hybrid/` |
 | Bi-encoder fine-tuning of Contriever-msmarco (in-batch + hard negatives from the hybrid candidates), config `configs/ft_dense.json`; not in `run_all.sh` yet | `scripts/train_dense.py --train_on {train16k,all}` | `outputs/ft_dense/` (checkpoints, `eval.jsonl`) |
+| Candidates from a fine-tuned bi-encoder and its BM25 hybrid; not in `run_all.sh` yet | `scripts/run_dense.py --model <checkpoint> --name <name>` | `outputs/dense_<name>/`, `outputs/hybrid_<name>/` |
+| Cross-encoder reranker (`google/electra-base-discriminator`), trained listwise against negatives from the hybrid candidates, config `configs/rerank.json`; not in `run_all.sh` yet | `scripts/train_rerank.py --train_on {train16k,all}` | `outputs/rerank/` (checkpoints, `eval.jsonl`, dev scores) |
+| Reranking of first-stage candidates and the Kaggle CSV; not in `run_all.sh` yet | `scripts/rerank.py --ckpt <checkpoint> --candidates <npz> --split {dev,test}` | `outputs/rerank_final/` |
 
 Dense encoding runs on CUDA, Apple MPS, or CPU (auto-detected, fp16 on GPU). Inputs are padded to multiples of 64 tokens.
 
@@ -43,6 +46,7 @@ data used for retrieval or QA objectives:
 |-------|------------------------|------|
 | `facebook/contriever-msmarco` | Unsupervised contrastive training on CCNet + Wikipedia, then MS MARCO ([paper](https://arxiv.org/abs/2112.09118)) | yes |
 | `sentence-transformers/msmarco-distilbert-base-tas-b` | DistilBERT trained on MS MARCO ([paper](https://arxiv.org/abs/2104.06967)) | compared only |
+| `google/electra-base-discriminator` | Replaced-token-detection pre-training only. The released Base model is "ELECTRA-Base++", trained on the XLNet data: Wikipedia, BooksCorpus, ClueWeb, CommonCrawl, Gigaword ([paper](https://arxiv.org/abs/2003.10555) §3.1 and appendix; [repo README](https://github.com/google-research/electra)) | yes (reranker base) |
 | `intfloat/e5-*-v2` | not documented (the card only says "larger and more diverse text pair datasets"); ruled out by the TA | no |
 | `intfloat/e5-base`, `e5-large` (v1) | [paper](https://arxiv.org/abs/2212.03533) lists the data, but its "Others" subset comes from a collection that also holds Amazon QA | no |
 | `sentence-transformers/all-*` | training file list includes `amazon-qa-train-pairs` | no |
