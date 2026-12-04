@@ -47,6 +47,7 @@ data used for retrieval or QA objectives:
 | `facebook/contriever-msmarco` | Unsupervised contrastive training on CCNet + Wikipedia, then MS MARCO ([paper](https://arxiv.org/abs/2112.09118)) | yes |
 | `sentence-transformers/msmarco-distilbert-base-tas-b` | DistilBERT trained on MS MARCO ([paper](https://arxiv.org/abs/2104.06967)) | compared only |
 | `google/electra-base-discriminator` | Replaced-token-detection pre-training only. The released Base model is "ELECTRA-Base++", trained on the XLNet data: Wikipedia, BooksCorpus, ClueWeb, CommonCrawl, Gigaword ([paper](https://arxiv.org/abs/2003.10555) §3.1 and appendix; [repo README](https://github.com/google-research/electra)) | yes (reranker base) |
+| `microsoft/deberta-v3-base` | Replaced-token-detection pre-training only. The [model card](https://huggingface.co/microsoft/deberta-v3-base) says it "was trained using the 160GB data as DeBERTa V2": Wikipedia, BookCorpus, OpenWebText, Stories, CC-News ([DeBERTa paper](https://arxiv.org/abs/2006.03654); [DeBERTaV3 paper](https://arxiv.org/abs/2111.09543)) | yes (reranker base) |
 | `intfloat/e5-*-v2` | not documented (the card only says "larger and more diverse text pair datasets"); ruled out by the TA | no |
 | `intfloat/e5-base`, `e5-large` (v1) | [paper](https://arxiv.org/abs/2212.03533) lists the data, but its "Others" subset comes from a collection that also holds Amazon QA | no |
 | `sentence-transformers/all-*` | training file list includes `amazon-qa-train-pairs` | no |
