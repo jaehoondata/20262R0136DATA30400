@@ -30,10 +30,15 @@ bash run_all.sh <studentID>
 | Fixed train/dev split (seed 42, 4,000 dev instances) | `scripts/make_split.py` | `splits/split_seed42.json` |
 | BM25 retrieval with the tuned config `configs/bm25.json` | `scripts/run_bm25.py` | `outputs/bm25/` (top-200 candidates, metrics, `<studentID>_final.csv`) |
 | Zero-shot dense retrieval (`facebook/contriever-msmarco`) and its BM25 hybrid, config `configs/dense.json` | `scripts/run_dense.py` | `outputs/dense_contriever-msmarco/`, `outputs/hybrid/` |
-| Bi-encoder fine-tuning of Contriever-msmarco (in-batch + hard negatives from the hybrid candidates), config `configs/ft_dense.json`; not in `run_all.sh` yet | `scripts/train_dense.py --train_on {train16k,all}` | `outputs/ft_dense/` (checkpoints, `eval.jsonl`) |
-| Candidates from a fine-tuned bi-encoder and its BM25 hybrid; not in `run_all.sh` yet | `scripts/run_dense.py --model <checkpoint> --name <name>` | `outputs/dense_<name>/`, `outputs/hybrid_<name>/` |
-| Cross-encoder reranker (`google/electra-base-discriminator`), trained listwise against negatives from the hybrid candidates, config `configs/rerank.json`; not in `run_all.sh` yet | `scripts/train_rerank.py --train_on {train16k,all}` | `outputs/rerank/` (checkpoints, `eval.jsonl`, dev scores) |
-| Reranking of first-stage candidates and the Kaggle CSV; not in `run_all.sh` yet | `scripts/rerank.py --ckpt <checkpoint> --candidates <npz> --split {dev,test}` | `outputs/rerank_final/` |
+| Bi-encoder fine-tuning of Contriever-msmarco on all 20k train instances (in-batch + hard negatives from the hybrid candidates), config `configs/ft_dense.json` | `scripts/train_dense.py --train_on all` | `outputs/ft_dense/ft_dense_all/` (checkpoints) |
+| Candidates from the fine-tuned bi-encoder (epoch 3) and its BM25 hybrid (dense weight 2.0) | `scripts/run_dense.py --model <checkpoint> --name ftall` | `outputs/dense_ftall/`, `outputs/hybrid_ftall/` |
+| Cross-encoder reranker (`microsoft/deberta-v3-base`) on all 20k train instances, trained listwise against negatives from the zero-shot hybrid candidates, config `configs/rerank_deberta.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_all/` (checkpoints) |
+| Reranking of the top 100 test candidates (epoch 2, final score z(reranker) + 0.25 z(first stage)) and the Kaggle CSV | `scripts/rerank.py --split test` | `outputs/rerank_final/<studentID>_final.csv` |
+
+Steps after the zero-shot hybrid need a CUDA GPU. A training step whose final checkpoint already exists is skipped,
+and an interrupted one resumes from its last saved state, so `run_all.sh` can be run again after a stop.
+The same scripts with `--train_on train16k` (and `scripts/rerank.py --split dev`) give the dev results used to
+choose these settings.
 
 Dense encoding runs on CUDA, Apple MPS, or CPU (auto-detected, fp16 on GPU). Inputs are padded to multiples of 64 tokens.
 
