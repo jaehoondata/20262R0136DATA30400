@@ -1,4 +1,4 @@
-"""GPT-4o mini client for catalog expansion.
+"""GPT-4o mini client for catalog expansion (keywords + one review, or several synthetic reviews per product).
 
 Only product metadata from catalog.json is sent; review text never is. Every request is written to a JSONL log before
 it is sent and its response after, so the log holds all prompts, outputs and the total call count (limit: 1,000).
@@ -28,6 +28,17 @@ product, in the same order, with the same ids.
 
 Products:
 """
+REVIEW_SYSTEM = "You write realistic customer reviews for products, based only on their catalog metadata."
+REVIEW_INSTRUCTIONS = """For each product below, write {n} different realistic customer reviews, as different customers \
+would write them on a shopping site: casual first person, 25 to 45 words each, specific to this product. Vary them: \
+mention what it is used for, who uses it, how it worked, and what was good or disappointing. Do not copy the title; \
+refer to the product the way a buyer would.
+
+Return a JSON object {{"items": [{{"id": "...", "reviews": ["...", ...]}}]}} with exactly one entry per product, in \
+the same order, with the same ids, and exactly {n} reviews each.
+
+Products:
+"""
 FIELD_CHARS = {"title": 200, "store": 40, "features": 400, "description": 300}
 
 
@@ -43,6 +54,26 @@ def product_block(item):
 def build_messages(items):
     return [{"role": "system", "content": SYSTEM},
             {"role": "user", "content": INSTRUCTIONS + "\n\n".join(product_block(x) for x in items)}]
+
+
+def build_review_messages(items, n):
+    return [{"role": "system", "content": REVIEW_SYSTEM},
+            {"role": "user", "content": REVIEW_INSTRUCTIONS.format(n=n) + "\n\n".join(product_block(x) for x in items)}]
+
+
+def parse_reviews(text, item_ids, n):
+    """{item_id: [review, ...]} for entries of the batch with exactly n non-empty reviews."""
+    try:
+        entries = json.loads(text)["items"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    wanted, out = set(item_ids), {}
+    for e in entries if isinstance(entries, list) else []:
+        if isinstance(e, dict) and e.get("id") in wanted and e["id"] not in out:
+            reviews = [str(r).strip() for r in (e.get("reviews") or []) if str(r).strip()]
+            if len(reviews) == n:
+                out[e["id"]] = reviews
+    return out
 
 
 def parse_items(text, item_ids):

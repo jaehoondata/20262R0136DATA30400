@@ -33,12 +33,15 @@ bash run_all.sh <studentID>
 | Bi-encoder fine-tuning of Contriever-msmarco on all 20k train instances (in-batch + hard negatives from the hybrid candidates), config `configs/ft_dense.json` | `scripts/train_dense.py --train_on all` | `outputs/ft_dense/ft_dense_all/` (checkpoints) |
 | Candidates from the fine-tuned bi-encoder (epoch 3) and its BM25 hybrid (dense weight 2.0) | `scripts/run_dense.py --model <checkpoint> --name ftall` | `outputs/dense_ftall/`, `outputs/hybrid_ftall/` |
 | Cross-encoder reranker (`microsoft/deberta-v3-base`) on all 20k train instances, trained listwise against negatives from the zero-shot hybrid candidates, config `configs/rerank_deberta.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_all/` (checkpoints) |
-| Reranking of the top 100 test candidates (epoch 2, final score z(reranker) + 0.25 z(first stage)) and the Kaggle CSV | `scripts/rerank.py --split test` | `outputs/rerank_final/<studentID>_final.csv` |
+| Cross-fitted candidates on all 20k: the train queries are split in two folds, a bi-encoder is trained on each fold, and every query takes its candidates from the model that did not see it | `scripts/crossfit.py split/merge`, `scripts/train_dense.py`, `scripts/run_dense.py` | `outputs/hybrid_cf_all/` |
+| Second DeBERTa-v3-base reranker on all 20k, same settings but negatives from the cross-fitted candidates, config `configs/rerank_deberta_cf.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_cf_all/` |
+| Scores of both rerankers (epoch 2) for the top 100 test candidates | `scripts/rerank.py --split test` | `outputs/test_rerank_deberta*/scores_test.npz` |
+| Ensemble: z-scores of the two rerankers summed 1:1, final score z(sum) + 0.25 z(first stage), and the Kaggle CSV | `scripts/ensemble.py` | `outputs/ensemble_final/<studentID>_final.csv` |
 
 Steps after the zero-shot hybrid need a CUDA GPU. A training step whose final checkpoint already exists is skipped,
 and an interrupted one resumes from its last saved state, so `run_all.sh` can be run again after a stop.
-The same scripts with `--train_on train16k` (and `scripts/rerank.py --split dev`) give the dev results used to
-choose these settings.
+The same scripts with `--train_on train16k` (and `scripts/rerank.py --split dev`, `scripts/ensemble.py --split dev`)
+give the dev results used to choose these settings. On one RTX 6000 Ada the whole script takes roughly 30 hours.
 
 Dense encoding runs on CUDA, Apple MPS, or CPU (auto-detected, fp16 on GPU). Inputs are padded to multiples of 64 tokens.
 
@@ -61,6 +64,15 @@ data used for retrieval or QA objectives:
 
 All random seeds (Python, NumPy, PyTorch) are fixed to 42 in `src/utils.py`.
 
+### GPT-4o mini usage
+
+All calls go through `src/gpt.py`, which sends product metadata only (title, store, features, description; never
+review text) and logs every request and response to `gpt/calls.jsonl` (890 of the 1,000 allowed calls used).
+`scripts/gpt_expand.py --mode keywords` produced review-style keywords and one synthetic review for 1,911 products
+(`gpt/expansions.jsonl`, 40 calls); `--mode reviews` produced three synthetic reviews for 33,475 products that are not
+gold items of the 16k training split (`gpt/synth_reviews.jsonl`, 850 calls). Neither improved dev results
+(`scripts/train_dense.py --synthetic`), so the final pipeline does not use them.
+
 ### BM25 tuning (optional; its result is already in `configs/bm25.json`)
 
 ```bash
@@ -80,3 +92,9 @@ on dev and a held-out check set (logs: `outputs/dense_zeroshot*.tsv`).
 | BM25 (tuned) | 0.5345 | 0.8482 | 0.5361 |
 | Dense zero-shot (Contriever-msmarco) | 0.4328 | 0.7890 | 0.4291 |
 | BM25 + dense hybrid (z-score, 1:0.5) | 0.5603 | 0.8688 | 0.5644 |
+| Fine-tuned Contriever + BM25 hybrid (1:2), train16k model | 0.6970 | 0.9405 | |
+
+| Reranking (top 100, w = 0.25; dev: train16k models) | dev R@10 | Kaggle public |
+|--------|----------|---------------|
+| DeBERTa-v3-base reranker | 0.7708 | 0.80551 |
+| Ensemble with the cross-fitted reranker (final pipeline) | 0.7815 | 0.81800 |

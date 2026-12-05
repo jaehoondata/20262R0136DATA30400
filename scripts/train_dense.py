@@ -2,6 +2,11 @@
 
 --train_on train16k: train on the 16k split and evaluate on dev after every epoch (for choosing settings).
 --train_on all: train on all 20k train instances with the chosen settings (for the Kaggle submission).
+--pseudo_labels: extra training pairs for unlabeled queries, a JSON {query_id: item_id} (self-training); their hard
+negatives come from --pseudo_candidates, candidate npz files that cover those queries.
+--synthetic: extra pairs from GPT-written reviews of catalog items (gpt/synth_reviews.jsonl, one query of all the
+item's synthetic reviews per item; items that are gold in the training queries are skipped). Their hard negatives come
+from --synthetic_candidates (query ids "syn_<item_id>", e.g. the item's nearest catalog neighbours).
 Checkpoints go to <out_dir>/epoch<N>/ and <out_dir>/last/; --resume continues from last/ (saved every
 save_every_steps), so a stopped notebook can pick up where it left off.
 """
@@ -52,6 +57,10 @@ def main():
     ap.add_argument("--eval_limit", type=int, default=0, help="evaluate on the first N dev instances only")
     ap.add_argument("--epochs", type=int)
     ap.add_argument("--batch_size", type=int)
+    ap.add_argument("--pseudo_labels", help="JSON {query_id: item_id} of pseudo-labeled queries (train or test)")
+    ap.add_argument("--pseudo_candidates", nargs="*", default=[], help="candidate npz files covering those queries")
+    ap.add_argument("--synthetic", help="JSONL of {item_id, reviews: [...]} written by scripts/gpt_expand.py")
+    ap.add_argument("--synthetic_candidates", help="candidate npz for the synthetic queries (query ids syn_<item_id>)")
     args = ap.parse_args()
 
     cfg = json.loads(Path(args.config).read_text())
@@ -71,9 +80,30 @@ def main():
         instances = instances[:args.limit]
     item_index = {c["item_id"]: i for i, c in enumerate(catalog)}
     docs = [doc_text(c, cfg["doc_fields"]) for c in catalog]
+    cand_idx, _ = candidates_for(cfg["candidates"], instances)
+    if args.pseudo_labels:
+        labels = json.loads(Path(args.pseudo_labels).read_text())
+        by_id = {x["query_id"]: x for x in train + load_all(args.data_dir)[2]}
+        pseudo = [{**by_id[q], "item_id": item} for q, item in labels.items()]
+        cands = {}
+        for path in args.pseudo_candidates:
+            c = np.load(path)
+            cands.update(zip(c["query_ids"], c["cand_idx"]))
+        cand_idx = np.concatenate([cand_idx, np.stack([cands[x["query_id"]] for x in pseudo])])
+        instances = instances + pseudo
+        print(f"added {len(pseudo)} pseudo-labeled pairs", flush=True)
+    if args.synthetic:
+        seen = {x["item_id"] for x in instances}
+        rows = [json.loads(line) for line in Path(args.synthetic).open()]
+        synth = [{"query_id": f"syn_{r['item_id']}", "item_id": r["item_id"], "reviews": [{"text": t} for t in r["reviews"]]}
+                 for r in rows if r["item_id"] not in seen]
+        c = np.load(args.synthetic_candidates)
+        cands = dict(zip(c["query_ids"], c["cand_idx"]))
+        cand_idx = np.concatenate([cand_idx, np.stack([cands[x["query_id"]][:cand_idx.shape[1]] for x in synth])])
+        instances = instances + synth
+        print(f"added {len(synth)} synthetic-review pairs", flush=True)
     queries = [query_text(x) for x in instances]
     gold = np.array([item_index[x["item_id"]] for x in instances])
-    cand_idx, _ = candidates_for(cfg["candidates"], instances)
     if args.train_on == "train16k":
         dev_eval = dev[:args.eval_limit] if args.eval_limit else dev
         dev_queries = [query_text(x) for x in dev_eval]

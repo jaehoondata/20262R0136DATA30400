@@ -2,8 +2,8 @@
 # Reproduce the full pipeline. Usage: bash run_all.sh [studentID] [data_dir]
 # Without an argument, the ID is read from the git-ignored file .student_id, else "studentID" is used.
 #
-# Steps 1-3 run on CPU or GPU. Steps 4-7 train and apply neural models and need a CUDA GPU
-# (training plus test reranking take roughly 16 hours on one RTX 6000 Ada; see README). Each training step
+# Steps 1-3 run on CPU or GPU. Steps 4-10 train and apply neural models and need a CUDA GPU
+# (training plus test reranking take roughly 30 hours on one RTX 6000 Ada; see README). Each training step
 # resumes from its last saved state, and a step whose final output already exists is skipped, so the script can
 # simply be run again after an interruption.
 set -euo pipefail
@@ -48,14 +48,38 @@ step "fine-tuned candidates" "outputs/hybrid_ftall/metrics.json" \
   python scripts/run_dense.py --data_dir "$DATA_DIR" --student_id "$STUDENT_ID" \
     --model "outputs/ft_dense/ft_dense_all/epoch${DENSE_EPOCH}" --name ftall --hybrid_weight "$HYBRID_WEIGHT"
 
-# 6. DeBERTa-v3-base cross-encoder reranker on all 20k train instances
+# 6. DeBERTa-v3-base cross-encoder reranker on all 20k train instances (negatives from the zero-shot hybrid)
 step "reranker training" "outputs/rerank/rerank_deberta_all/epoch${RERANK_EPOCH}" \
   python scripts/train_rerank.py --data_dir "$DATA_DIR" --config configs/rerank_deberta.json --train_on all --resume
 
-# 7. Rerank the test candidates and write the Kaggle CSV
-python scripts/rerank.py --data_dir "$DATA_DIR" --config configs/rerank_deberta.json \
-  --ckpt "outputs/rerank/rerank_deberta_all/epoch${RERANK_EPOCH}" \
-  --candidates outputs/hybrid_ftall/candidates_test.npz --split test \
-  --rerank_k "$RERANK_K" --weight "$RERANK_WEIGHT" --out_dir outputs/rerank_final --student_id "$STUDENT_ID"
+# 7. Cross-fitted candidates on all 20k train instances: two bi-encoders, each trained on one half (the "train" part
+#    of its fold file, hence --train_on train16k) and used for the other half
+python scripts/crossfit.py split --base all --data_dir "$DATA_DIR"
+for f in 0 1; do
+  step "cross-fit bi-encoder, fold $f" "outputs/ft_dense/cf_all_f$f/epoch${DENSE_EPOCH}" \
+    python scripts/train_dense.py --data_dir "$DATA_DIR" --config configs/ft_dense.json --split "splits/cf_all_f$f.json" \
+      --train_on train16k --out_dir "outputs/ft_dense/cf_all_f$f" --resume
+  step "cross-fit candidates, fold $f" "outputs/hybrid_cf_all_f$f/metrics.json" \
+    python scripts/run_dense.py --data_dir "$DATA_DIR" --split "splits/cf_all_f$f.json" \
+      --model "outputs/ft_dense/cf_all_f$f/epoch${DENSE_EPOCH}" --name "cf_all_f$f" --hybrid_weight "$HYBRID_WEIGHT"
+done
+step "cross-fit merge" "outputs/hybrid_cf_all/metrics.json" python scripts/crossfit.py merge --base all --data_dir "$DATA_DIR"
 
-echo "Final submission: outputs/rerank_final/${STUDENT_ID}_final.csv"
+# 8. Second DeBERTa-v3-base reranker on all 20k, negatives from the cross-fitted candidates
+step "cross-fit reranker training" "outputs/rerank/rerank_deberta_cf_all/epoch${RERANK_EPOCH}" \
+  python scripts/train_rerank.py --data_dir "$DATA_DIR" --config configs/rerank_deberta_cf.json --train_on all --resume
+
+# 9. Test scores of both rerankers for the top RERANK_K candidates (each also writes a single-model CSV)
+for m in rerank_deberta rerank_deberta_cf; do
+  python scripts/rerank.py --data_dir "$DATA_DIR" --config "configs/$m.json" \
+    --ckpt "outputs/rerank/${m}_all/epoch${RERANK_EPOCH}" \
+    --candidates outputs/hybrid_ftall/candidates_test.npz --split test \
+    --rerank_k "$RERANK_K" --weight "$RERANK_WEIGHT" --out_dir "outputs/test_${m}" --student_id "$STUDENT_ID"
+done
+
+# 10. Equal-weight ensemble of the two rerankers and the Kaggle CSV
+python scripts/ensemble.py --data_dir "$DATA_DIR" --scores outputs/test_rerank_deberta/scores_test.npz \
+  outputs/test_rerank_deberta_cf/scores_test.npz --weight "$RERANK_WEIGHT" --out_dir outputs/ensemble_final \
+  --student_id "$STUDENT_ID"
+
+echo "Final submission: outputs/ensemble_final/${STUDENT_ID}_final.csv"

@@ -2,6 +2,8 @@
 
 Config: configs/rerank.json. Negatives come from train_candidates (zero-shot BM25+Contriever hybrid by default), not
 from a bi-encoder fine-tuned on the same queries, whose candidates for its own training queries would be too easy.
+configs/rerank_deberta_cf.json instead takes cross-fitted fine-tuned candidates (scripts/crossfit.py), where each
+query's candidates come from a bi-encoder that did not see it.
 --train_on train16k: after every epoch, rerank the top rerank_k of eval_candidates for the dev queries, print
 metrics and save the scores (dev_scores_epoch<N>.npz) for tuning the fusion weight.
 --train_on all: train on all 20k train instances for the Kaggle submission (scripts/rerank.py applies it).
@@ -67,7 +69,8 @@ def main():
         instances = instances[:args.limit]
     item_index = {c["item_id"]: i for i, c in enumerate(catalog)}
     gold = np.array([item_index[x["item_id"]] for x in instances])
-    cand_idx, _ = candidates_for(cfg["train_candidates"], instances)
+    # "{train_on}" in the path picks the cross-fitted candidates that match --train_on (scripts/crossfit.py)
+    cand_idx, _ = candidates_for(cfg["train_candidates"].format(train_on=args.train_on), instances)
 
     device = get_device()
     last = out / "last"
