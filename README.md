@@ -37,7 +37,8 @@ bash run_all.sh <studentID>
 | Second DeBERTa-v3-base reranker on all 20k, same settings but negatives from the cross-fitted candidates, config `configs/rerank_deberta_cf.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_cf_all/` |
 | Scores of both rerankers (epoch 2) for the top 100 test candidates | `scripts/rerank.py --split test` | `outputs/test_rerank_deberta*/scores_test.npz` |
 | Ensemble: z-scores of the two rerankers summed 1:1, text score z(sum) + 0.25 z(first stage) (CSV kept as the ablation without dates) | `scripts/ensemble.py` | `outputs/ensemble_final/<studentID>_final.csv` |
-| Review-date model added to the ensemble score (weight 0.5) and the final Kaggle CSV | `scripts/date_rerank.py`, `src/dates.py` | `outputs/date_final/<studentID>_final.csv` |
+| Review-date model added to the ensemble score (weight 0.5; CSV kept as the ablation without metadata) | `scripts/date_rerank.py --meta_weight 0`, `src/dates.py` | `outputs/date_final/<studentID>_final.csv` |
+| Review-metadata model added on top (weight 0.4) and the final Kaggle CSV | `scripts/date_rerank.py --meta_weight 0.4`, `src/meta.py` | `outputs/meta_final/<studentID>_final.csv` |
 
 Steps after the zero-shot hybrid need a CUDA GPU. A training step whose final checkpoint already exists is skipped,
 and an interrupted one resumes from its last saved state, so `run_all.sh` can be run again after a stop.
@@ -77,6 +78,18 @@ of the train instances, and the timestamps of the query reviews (no review text,
 are fitted by maximum likelihood on train; the weight 0.5 was chosen on dev. `scripts/date_rerank.py --split dev`
 reports dev for answers that are not train products (exact) and a simulation for answers that are.
 
+### Review-metadata model (`src/meta.py`)
+
+The other review fields also cluster by product: the variance of log(helpful votes + 1) within one product's reviews
+is 0.23 of its variance over all reviews (rating 0.66, verified purchase 0.41). Each field is categorical (rating 1-5,
+helpful votes in six bins, verified yes/no) with a Dirichlet-multinomial per product. The prior is the train-wide share
+of each category with a concentration fitted by maximum likelihood on train; a train-answer product adds the counts of
+its train instance's reviews. Products without known reviews therefore all get the same score, so the model mainly
+re-ranks the train-answer candidates: it lowers those whose known reviews do not match the query and raises the one
+that does. A catalog-text prior as in the date model over-fitted on dev and is not used. The final score adds
+0.4 x the metadata score (weight chosen on dev; dev is flat between 0.3 and 0.5). Almost all of the gain comes from
+helpful votes. Inputs: the three fields of the train and query reviews and the train answers (no review text).
+
 ### GPT-4o mini usage
 
 All calls go through `src/gpt.py`, which sends product metadata only (title, store, features, description; never
@@ -111,4 +124,5 @@ on dev and a held-out check set (logs: `outputs/dense_zeroshot*.tsv`).
 |--------|----------|---------------|
 | DeBERTa-v3-base reranker | 0.7708 | 0.80551 |
 | Ensemble with the cross-fitted reranker | 0.7815 | 0.81800 |
-| + review-date model (final pipeline; dev: answers not train products / simulated 40% train answers) | 0.8167 / 0.8345 | 0.87138 |
+| + review-date model (dev: answers not train products / simulated 40% train answers) | 0.8167 / 0.8345 | 0.87138 |
+| + review-metadata model (final pipeline; same two dev cases) | 0.8237 / 0.8427 | 0.88458 |

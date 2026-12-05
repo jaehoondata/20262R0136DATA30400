@@ -82,9 +82,14 @@ python scripts/ensemble.py --data_dir "$DATA_DIR" --scores outputs/test_rerank_d
   outputs/test_rerank_deberta_cf/scores_test.npz --weight "$RERANK_WEIGHT" --out_dir outputs/ensemble_final \
   --student_id "$STUDENT_ID"
 
-# 11. Review-date model (src/dates.py, CPU, about a minute) added to the same ensemble scores: the final Kaggle CSV
+# 11. Review-date model (src/dates.py, CPU, about a minute) added to the same ensemble scores (ablation without metadata)
 python scripts/date_rerank.py --data_dir "$DATA_DIR" --scores outputs/test_rerank_deberta/scores_test.npz \
-  outputs/test_rerank_deberta_cf/scores_test.npz --weight "$RERANK_WEIGHT" --date_weight 0.5 \
+  outputs/test_rerank_deberta_cf/scores_test.npz --weight "$RERANK_WEIGHT" --date_weight 0.5 --meta_weight 0 \
   --out_dir outputs/date_final --student_id "$STUDENT_ID"
 
-echo "Final submission: outputs/date_final/${STUDENT_ID}_final.csv"
+# 12. + review-metadata model (src/meta.py: rating, helpful votes, verified purchase; CPU): the final Kaggle CSV
+python scripts/date_rerank.py --data_dir "$DATA_DIR" --scores outputs/test_rerank_deberta/scores_test.npz \
+  outputs/test_rerank_deberta_cf/scores_test.npz --weight "$RERANK_WEIGHT" --date_weight 0.5 --meta_weight 0.4 \
+  --out_dir outputs/meta_final --student_id "$STUDENT_ID"
+
+echo "Final submission: outputs/meta_final/${STUDENT_ID}_final.csv"
