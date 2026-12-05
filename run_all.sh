@@ -77,9 +77,14 @@ for m in rerank_deberta rerank_deberta_cf; do
     --rerank_k "$RERANK_K" --weight "$RERANK_WEIGHT" --out_dir "outputs/test_${m}" --student_id "$STUDENT_ID"
 done
 
-# 10. Equal-weight ensemble of the two rerankers and the Kaggle CSV
+# 10. Equal-weight ensemble of the two rerankers (text only; kept as the ablation without the date model)
 python scripts/ensemble.py --data_dir "$DATA_DIR" --scores outputs/test_rerank_deberta/scores_test.npz \
   outputs/test_rerank_deberta_cf/scores_test.npz --weight "$RERANK_WEIGHT" --out_dir outputs/ensemble_final \
   --student_id "$STUDENT_ID"
 
-echo "Final submission: outputs/ensemble_final/${STUDENT_ID}_final.csv"
+# 11. Review-date model (src/dates.py, CPU, about a minute) added to the same ensemble scores: the final Kaggle CSV
+python scripts/date_rerank.py --data_dir "$DATA_DIR" --scores outputs/test_rerank_deberta/scores_test.npz \
+  outputs/test_rerank_deberta_cf/scores_test.npz --weight "$RERANK_WEIGHT" --date_weight 0.5 \
+  --out_dir outputs/date_final --student_id "$STUDENT_ID"
+
+echo "Final submission: outputs/date_final/${STUDENT_ID}_final.csv"

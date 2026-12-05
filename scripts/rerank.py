@@ -5,6 +5,9 @@
 checkpoint trained with --train_on train16k, since dev is part of the "all" training data.
 The final order of the top rerank_k is z(reranker) + weight * z(first stage); scores are cached in
 <out_dir>/scores_<split>.npz, so trying another weight needs no GPU.
+--chunk_size N scores the queries in blocks of N saved under <out_dir>/parts/, so a stopped run resumes from the last
+finished block; --num_shards S --shard i scores only every S-th block (i, i+S, ...), so several GPUs can share one
+split. The scores are assembled once all blocks exist in <out_dir>/parts/ (copy the other machines' blocks there).
 """
 import argparse
 import json
@@ -37,6 +40,9 @@ def main():
     ap.add_argument("--rerank_k", type=int)
     ap.add_argument("--out_dir", default="outputs/rerank_final")
     ap.add_argument("--student_id", default="studentID")
+    ap.add_argument("--chunk_size", type=int, default=0, help="score queries in resumable blocks of this size")
+    ap.add_argument("--num_shards", type=int, default=1)
+    ap.add_argument("--shard", type=int, default=0)
     args = ap.parse_args()
     set_seed()
 
@@ -55,14 +61,43 @@ def main():
         rr = np.load(cache)["rerank_score"]
         print(f"loaded cached scores from {cache}", flush=True)
     else:
-        device = get_device()
-        model = CrossEncoder(args.ckpt).to(device)
-        builder = PairBuilder(model.tok, cfg["max_length"], cfg["doc_max_length"])
-        doc_tokens = builder.tokenize_docs([doc_text(c, cfg["doc_fields"]) for c in catalog])
-        q_tokens = builder.tokenize_queries([[clean(r["text"]) for r in x["reviews"]] for x in instances])
-        print(f"scoring {len(instances)} {args.split} queries x top {k} candidates on {device}", flush=True)
-        rr = score_candidates(model, builder, q_tokens, doc_tokens, cand_idx[:, :k], cfg["eval_batch_size"],
-                              lambda: autocast(device))
+        n = len(instances)
+        size = args.chunk_size or n
+        blocks = list(range(0, n, size))
+        parts = out / "parts"
+        part = lambda b: parts / f"scores_{args.split}_{b:06d}.npz"  # noqa: E731
+        mine = [b for i, b in enumerate(blocks) if i % args.num_shards == args.shard]
+        todo = [b for b in mine if not (args.chunk_size and part(b).exists()
+                                        and json.loads(str(np.load(part(b))["meta"])) == meta)]
+        if todo:
+            device = get_device()
+            model = CrossEncoder(args.ckpt).to(device)
+            builder = PairBuilder(model.tok, cfg["max_length"], cfg["doc_max_length"])
+            doc_tokens = builder.tokenize_docs([doc_text(c, cfg["doc_fields"]) for c in catalog])
+            print(f"scoring {sum(min(size, n - b) for b in todo)} of {n} {args.split} queries x top {k} candidates "
+                  f"on {device}", flush=True)
+            if args.chunk_size:
+                parts.mkdir(exist_ok=True)
+        rr_blocks = {}
+        for b in todo:
+            sub = instances[b:b + size]
+            q_tokens = builder.tokenize_queries([[clean(r["text"]) for r in x["reviews"]] for x in sub])
+            rr_blocks[b] = score_candidates(model, builder, q_tokens, doc_tokens, cand_idx[b:b + size, :k],
+                                            cfg["eval_batch_size"], lambda: autocast(device))
+            if args.chunk_size:
+                np.savez_compressed(part(b), rerank_score=rr_blocks[b], meta=json.dumps(meta))
+                print(f"block {b}-{b + len(sub)} done", flush=True)
+        if args.chunk_size:
+            missing = [b for b in blocks if not part(b).exists()]
+            if missing:
+                print(f"{len(missing)} of {len(blocks)} blocks still missing in {parts}; run the other shards and "
+                      f"copy their blocks here, then run this command again", flush=True)
+                return
+            loaded = [np.load(part(b)) for b in blocks]
+            assert all(json.loads(str(z["meta"])) == meta for z in loaded), "blocks come from a different setting"
+            rr = np.concatenate([z["rerank_score"] for z in loaded])
+        else:
+            rr = rr_blocks[0]
         np.savez_compressed(cache, query_ids=[x["query_id"] for x in instances], cand_idx=cand_idx[:, :k],
                             first_score=first[:, :k], rerank_score=rr, meta=json.dumps(meta))
 

@@ -36,7 +36,8 @@ bash run_all.sh <studentID>
 | Cross-fitted candidates on all 20k: the train queries are split in two folds, a bi-encoder is trained on each fold, and every query takes its candidates from the model that did not see it | `scripts/crossfit.py split/merge`, `scripts/train_dense.py`, `scripts/run_dense.py` | `outputs/hybrid_cf_all/` |
 | Second DeBERTa-v3-base reranker on all 20k, same settings but negatives from the cross-fitted candidates, config `configs/rerank_deberta_cf.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_cf_all/` |
 | Scores of both rerankers (epoch 2) for the top 100 test candidates | `scripts/rerank.py --split test` | `outputs/test_rerank_deberta*/scores_test.npz` |
-| Ensemble: z-scores of the two rerankers summed 1:1, final score z(sum) + 0.25 z(first stage), and the Kaggle CSV | `scripts/ensemble.py` | `outputs/ensemble_final/<studentID>_final.csv` |
+| Ensemble: z-scores of the two rerankers summed 1:1, text score z(sum) + 0.25 z(first stage) (CSV kept as the ablation without dates) | `scripts/ensemble.py` | `outputs/ensemble_final/<studentID>_final.csv` |
+| Review-date model added to the ensemble score (weight 0.5) and the final Kaggle CSV | `scripts/date_rerank.py`, `src/dates.py` | `outputs/date_final/<studentID>_final.csv` |
 
 Steps after the zero-shot hybrid need a CUDA GPU. A training step whose final checkpoint already exists is skipped,
 and an interrupted one resumes from its last saved state, so `run_all.sh` can be run again after a stop.
@@ -63,6 +64,18 @@ data used for retrieval or QA objectives:
 | `BAAI/bge-*-en-v1.5` | English training sources not disclosed | no |
 
 All random seeds (Python, NumPy, PyTorch) are fixed to 42 in `src/utils.py`.
+
+### Review-date model (`src/dates.py`)
+
+A product's reviews cluster in calendar time (the median spread of one product's review dates is 0.69 years, against
+3.06 years between products). Each product gets a centre and a spread of review dates with a prior predicted from its
+catalog text (TF-IDF + ridge regression, cross-fitted over five groups of products so that train answers are
+predicted as blindly as other products). For a product that is a train answer, the dates of its train instance's
+reviews sharpen that prior. The candidate's date score is the log-likelihood of the query's five review dates under
+this model; the final score is the text score + 0.5 x the date score. Inputs: catalog text, the timestamps and answers
+of the train instances, and the timestamps of the query reviews (no review text, no external data). The hyper-parameters
+are fitted by maximum likelihood on train; the weight 0.5 was chosen on dev. `scripts/date_rerank.py --split dev`
+reports dev for answers that are not train products (exact) and a simulation for answers that are.
 
 ### GPT-4o mini usage
 
@@ -97,4 +110,5 @@ on dev and a held-out check set (logs: `outputs/dense_zeroshot*.tsv`).
 | Reranking (top 100, w = 0.25; dev: train16k models) | dev R@10 | Kaggle public |
 |--------|----------|---------------|
 | DeBERTa-v3-base reranker | 0.7708 | 0.80551 |
-| Ensemble with the cross-fitted reranker (final pipeline) | 0.7815 | 0.81800 |
+| Ensemble with the cross-fitted reranker | 0.7815 | 0.81800 |
+| + review-date model (final pipeline; dev: answers not train products / simulated 40% train answers) | 0.8167 / 0.8345 | 0.87138 |
