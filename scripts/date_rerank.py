@@ -31,6 +31,7 @@ from src import dates, meta  # noqa: E402
 from src.data import load_all, load_split  # noqa: E402
 from src.rerank import zscore  # noqa: E402
 from src.submission import write_submission  # noqa: E402
+from src.utils import set_seed  # noqa: E402
 
 TRAIN_SHARE = 0.4  # share of the catalog that is a train answer (20,000 of 50,000), for the simulated dev mix
 
@@ -62,6 +63,7 @@ def main():
     ap.add_argument("--out_dir", default="outputs/date_final")
     ap.add_argument("--student_id", default="studentID")
     args = ap.parse_args()
+    set_seed()
 
     catalog, train, test = load_all(args.data_dir)
     qids, cand_idx, z = text_scores(args.scores, args.weight)

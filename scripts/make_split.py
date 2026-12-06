@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data import load_json, make_split  # noqa: E402
+from src.utils import set_seed  # noqa: E402
 
 
 def main():
@@ -13,6 +14,7 @@ def main():
     ap.add_argument("--data_dir", default="data")
     ap.add_argument("--out", default="splits/split_seed42.json")
     args = ap.parse_args()
+    set_seed()
 
     train = load_json(Path(args.data_dir) / "train_gold.json")
     split = make_split(train)

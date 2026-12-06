@@ -19,6 +19,7 @@ from src.data import load_all, load_split  # noqa: E402
 from src.evaluate import format_metrics, metrics  # noqa: E402
 from src.rerank import rerank, zscore  # noqa: E402
 from src.submission import write_submission  # noqa: E402
+from src.utils import set_seed  # noqa: E402
 
 DEV_WEIGHTS = (0.0, 0.1, 0.25, 0.5, 0.75, 1.0)
 
@@ -33,6 +34,7 @@ def main():
     ap.add_argument("--out_dir", default="outputs/ensemble_final")
     ap.add_argument("--student_id", default="studentID")
     args = ap.parse_args()
+    set_seed()
 
     files = [np.load(p) for p in args.scores]
     ref = files[0]
