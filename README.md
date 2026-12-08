@@ -35,15 +35,20 @@ bash run_all.sh <studentID>
 | Cross-encoder reranker (`microsoft/deberta-v3-base`) on all 20k train instances, trained listwise against negatives from the zero-shot hybrid candidates, config `configs/rerank_deberta.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_all/` (checkpoints) |
 | Cross-fitted candidates on all 20k: the train queries are split in two folds, a bi-encoder is trained on each fold, and every query takes its candidates from the model that did not see it | `scripts/crossfit.py split/merge`, `scripts/train_dense.py`, `scripts/run_dense.py` | `outputs/hybrid_cf_all/` |
 | Second DeBERTa-v3-base reranker on all 20k, same settings but negatives from the cross-fitted candidates, config `configs/rerank_deberta_cf.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_cf_all/` |
-| Scores of both rerankers (epoch 2) for the top 100 test candidates | `scripts/rerank.py --split test` | `outputs/test_rerank_deberta*/scores_test.npz` |
+| Scores of both rerankers (epoch 2) for the top 100 test candidates | `scripts/rerank.py --split test` | `outputs/test_rerank_deberta/`, `outputs/test_rerank_deberta_cf/` (`scores_test.npz`) |
 | Ensemble: z-scores of the two rerankers summed 1:1, text score z(sum) + 0.25 z(first stage) (CSV kept as the ablation without dates) | `scripts/ensemble.py` | `outputs/ensemble_final/<studentID>_final.csv` |
 | Review-date model added to the ensemble score (weight 0.5; CSV kept as the ablation without metadata) | `scripts/date_rerank.py --meta_weight 0`, `src/dates.py` | `outputs/date_final/<studentID>_final.csv` |
-| Review-metadata model added on top (weight 0.4) and the final Kaggle CSV | `scripts/date_rerank.py --meta_weight 0.4`, `src/meta.py` | `outputs/meta_final/<studentID>_final.csv` |
+| Review-metadata model added on top (weight 0.4; CSV kept as the ablation with the base rerankers) | `scripts/date_rerank.py --meta_weight 0.4`, `src/meta.py` | `outputs/meta_final/<studentID>_final.csv` |
+| DeBERTa-v3-large reranker on all 20k, same data and negatives as the first base reranker (lr 1e-5), config `configs/rerank_deberta_large.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_large_all/` |
+| Scores of the large reranker (epoch 2) for the top 100 test candidates, in resumable blocks of 1,000 queries | `scripts/rerank.py --split test --chunk_size 1000` | `outputs/test_rerank_deberta_large/scores_test.npz` |
+| Large reranker alone (text score z(rerank) + 0.25 z(first stage)) + review dates (0.5) + review metadata (0.4); second final Kaggle CSV | `scripts/date_rerank.py` | `outputs/large_final/<studentID>_final.csv` |
+| The same + dual softmax over all test queries (temperature 1); final Kaggle CSV | `scripts/date_rerank.py --dual_temperature 1`, `src/dual.py` | `outputs/dual_final/<studentID>_final.csv` |
 
 Steps after the zero-shot hybrid need a CUDA GPU. A training step whose final checkpoint already exists is skipped,
 and an interrupted one resumes from its last saved state, so `run_all.sh` can be run again after a stop.
 The same scripts with `--train_on train16k` (and `scripts/rerank.py --split dev`, `scripts/ensemble.py --split dev`)
-give the dev results used to choose these settings. On one RTX 6000 Ada the whole script takes roughly 30 hours.
+give the dev results used to choose these settings. On one RTX 6000 Ada the whole script takes roughly 60 hours
+(about half of it for the large reranker: training about 19 hours, test scores about 13 hours).
 
 Dense encoding runs on CUDA, Apple MPS, or CPU (auto-detected, fp16 on GPU). Inputs are padded to multiples of 64 tokens.
 
@@ -58,6 +63,7 @@ data used for retrieval or QA objectives:
 | `sentence-transformers/msmarco-distilbert-base-tas-b` | DistilBERT trained on MS MARCO ([paper](https://arxiv.org/abs/2104.06967)) | compared only |
 | `google/electra-base-discriminator` | Replaced-token-detection pre-training only. The released Base model is "ELECTRA-Base++", trained on the XLNet data: Wikipedia, BooksCorpus, ClueWeb, CommonCrawl, Gigaword ([paper](https://arxiv.org/abs/2003.10555) §3.1 and appendix; [repo README](https://github.com/google-research/electra)) | yes (reranker base) |
 | `microsoft/deberta-v3-base` | Replaced-token-detection pre-training only. The [model card](https://huggingface.co/microsoft/deberta-v3-base) says it "was trained using the 160GB data as DeBERTa V2": Wikipedia, BookCorpus, OpenWebText, Stories, CC-News ([DeBERTa paper](https://arxiv.org/abs/2006.03654); [DeBERTaV3 paper](https://arxiv.org/abs/2111.09543)) | yes (reranker base) |
+| `microsoft/deberta-v3-large` | Same pre-training as the base model: the [model card](https://huggingface.co/microsoft/deberta-v3-large) says it "was trained using the 160GB data as DeBERTa V2" (24 layers, hidden size 1024, 304M backbone parameters); no retrieval or QA fine-tuning | yes (final reranker) |
 | `intfloat/e5-*-v2` | not documented (the card only says "larger and more diverse text pair datasets"); ruled out by the TA | no |
 | `intfloat/e5-base`, `e5-large` (v1) | [paper](https://arxiv.org/abs/2212.03533) lists the data, but its "Others" subset comes from a collection that also holds Amazon QA | no |
 | `sentence-transformers/all-*` | training file list includes `amazon-qa-train-pairs` | no |
@@ -89,6 +95,17 @@ re-ranks the train-answer candidates: it lowers those whose known reviews do not
 that does. A catalog-text prior as in the date model over-fitted on dev and is not used. The final score adds
 0.4 x the metadata score (weight chosen on dev; dev is flat between 0.3 and 0.5). Almost all of the gain comes from
 helpful votes. Inputs: the three fields of the train and query reviews and the train answers (no review text).
+
+### Dual softmax (`src/dual.py`)
+
+A product that fits many queries well (a "hub") tends to appear near the top for all of them, although it is the
+answer for at most a few. Dual softmax normalises the final scores twice, over each query's candidates and over all
+queries that have the product among their candidates, and adds the two log-softmaxes, so a product is pushed down for
+the queries it fits less well than other queries do. It uses only the model scores of the test queries (no labels, no
+review text); the TA confirmed on 2026-12-08 that this is allowed. Temperature 1 was chosen on dev before the date
+and metadata models were added. On dev the effect depends on the case: -0.68%p when the query has five reviews and the
+answer is not a train product, +1.08%p in the simulated mix with 40% train answers; on Kaggle public it is +1.03%p.
+Both final CSVs (with and without dual softmax) are produced by `run_all.sh`.
 
 ### GPT-4o mini usage
 
@@ -125,4 +142,7 @@ on dev and a held-out check set (logs: `outputs/dense_zeroshot*.tsv`).
 | DeBERTa-v3-base reranker | 0.7708 | 0.80551 |
 | Ensemble with the cross-fitted reranker | 0.7815 | 0.81800 |
 | + review-date model (dev: answers not train products / simulated 40% train answers) | 0.8167 / 0.8345 | 0.87138 |
-| + review-metadata model (final pipeline; same two dev cases) | 0.8237 / 0.8427 | 0.88458 |
+| + review-metadata model (same two dev cases) | 0.8237 / 0.8427 | 0.88458 |
+| DeBERTa-v3-large reranker alone, text only | 0.8070 | |
+| Large alone + review dates + review metadata (same two dev cases) | 0.8448 / 0.8607 | 0.89686 |
+| + dual softmax, temperature 1 (final pipeline; same two dev cases) | 0.8380 / 0.8715 | 0.90714 |

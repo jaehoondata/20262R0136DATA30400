@@ -3,7 +3,8 @@ write the final ranking.
 
 Score files are scripts/rerank.py outputs over the same candidates. As in scripts/ensemble.py, each reranker is
 z-normalised per query and the models are summed 1:1; the text score is z(sum) + weight * z(first stage). The final
-score is text + date_weight * date score + meta_weight * metadata score (--meta_weight 0: dates only).
+score is text + date_weight * date score + meta_weight * metadata score (--meta_weight 0: dates only); with
+--dual_temperature T > 0 the final scores of all queries are then normalised by dual softmax (src/dual.py).
   test: date model fitted on all 20k train instances; writes <out_dir>/<studentID>_final.csv
         python scripts/date_rerank.py --scores A/scores_test.npz B/scores_test.npz --student_id <id>
   dev:  date model fitted on the 16k split only. Dev answers are never train answers, so two cases are reported:
@@ -27,7 +28,7 @@ from pathlib import Path  # noqa: E402
 import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src import dates, meta  # noqa: E402
+from src import dates, dual, meta  # noqa: E402
 from src.data import load_all, load_split  # noqa: E402
 from src.rerank import zscore  # noqa: E402
 from src.submission import write_submission  # noqa: E402
@@ -60,6 +61,7 @@ def main():
     ap.add_argument("--weight", type=float, default=0.25, help="first-stage weight in the text score")
     ap.add_argument("--date_weight", type=float, default=0.5)
     ap.add_argument("--meta_weight", type=float, default=0.4)
+    ap.add_argument("--dual_temperature", type=float, default=0.0, help="dual softmax temperature (0: off)")
     ap.add_argument("--out_dir", default="outputs/date_final")
     ap.add_argument("--student_id", default="studentID")
     args = ap.parse_args()
@@ -124,6 +126,20 @@ def main():
             mix = np.where(draw, res["in"][i], res["out"][i]).mean(1)
             print(f"simulated 2v3, {int(TRAIN_SHARE * 100)}% of answers are train products, {name}: R@10 {mix.mean():.4f} "
                   f"(vs text {(mix.mean() - text.mean()) * 100:+.2f}%p)")
+        if args.dual_temperature:
+            t = args.dual_temperature
+            dual_hit = lambda s: hit(dual.dual_softmax(cand_idx, s, t, len(catalog)))  # noqa: E731
+            exact_s = (z + w * dates.score(model, T, cand_idx, model["known"], hide=is_gold)
+                       + mw * meta.score(mm, Q, cand_idx, hide=is_gold))
+            print(line(f"exact, + dual softmax T={t}, vs dates + metadata", dual_hit(exact_s), exact))
+            res_d = {}
+            for tag, hide in (("in", None), ("out", is_gold)):
+                res_d[tag] = dual_hit(z + w * dates.score(model, T[:, 2:], cand_idx, (kn, kmean, kss), hide=hide)
+                                      + mw * meta.score(mm, Q3, cand_idx, known=sim_known, hide=hide))
+            mix0 = np.where(draw, res["in"][1], res["out"][1]).mean(1)
+            mix1 = np.where(draw, res_d["in"], res_d["out"]).mean(1)
+            print(f"simulated 2v3, {int(TRAIN_SHARE * 100)}% of answers are train products, + dual softmax T={t}: "
+                  f"R@10 {mix1.mean():.4f} (vs dates + metadata {(mix1.mean() - mix0.mean()) * 100:+.2f}%p)")
         return
 
     assert qids == [x["query_id"] for x in test], "score files do not match the test queries"
@@ -134,12 +150,15 @@ def main():
         mm = meta.fit(train, pos, len(catalog))
         print("metadata concentration s:", {k: round(v["s"], 2) for k, v in mm.items()}, flush=True)
         s = s + args.meta_weight * meta.score(mm, meta.field_codes(test), cand_idx)
+    if args.dual_temperature:
+        s = dual.dual_softmax(cand_idx, s, args.dual_temperature, len(catalog))
     item_ids = np.array([c["item_id"] for c in catalog])
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     path = write_submission(out / f"{args.student_id}_final.csv", qids, item_ids[top10(cand_idx, s)].tolist(), item_ids)
     (out / "run_config.json").write_text(json.dumps({"scores": args.scores, "weight": args.weight, "date_weight": w,
                                                      "meta_weight": args.meta_weight,
+                                                     "dual_temperature": args.dual_temperature,
                                                      "hyper": model["hyper"]}, indent=2))
     print(f"wrote {path}", flush=True)
 
