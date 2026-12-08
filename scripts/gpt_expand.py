@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data import load_json  # noqa: E402
 from src.gpt import CALL_LIMIT, Client, build_messages, build_review_messages, parse_items, parse_reviews  # noqa: E402
+from src.utils import set_seed  # noqa: E402
 
 
 def main():
@@ -30,6 +31,7 @@ def main():
     ap.add_argument("--n_reviews", type=int, default=3)
     ap.add_argument("--max_tokens", type=int, default=8000)
     args = ap.parse_args()
+    set_seed()
 
     catalog = load_json(Path(args.data_dir) / "catalog.json")
     by_id = {c["item_id"]: c for c in catalog}

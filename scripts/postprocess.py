@@ -17,6 +17,7 @@ from src.evaluate import format_metrics, metrics  # noqa: E402
 from src.finetune import candidates_for  # noqa: E402
 from src.postprocess import rescore  # noqa: E402
 from src.submission import write_submission  # noqa: E402
+from src.utils import set_seed  # noqa: E402
 
 DEV_PENALTIES = (0.0, 1.0, 2.0, 3.0, 4.0, float("inf"))
 
@@ -31,6 +32,7 @@ def main():
     ap.add_argument("--out_dir", default="outputs/postprocess")
     ap.add_argument("--student_id", default="studentID")
     args = ap.parse_args()
+    set_seed()
 
     catalog, train, test = load_all(args.data_dir)
     train_part, dev = load_split(train, args.split_file)

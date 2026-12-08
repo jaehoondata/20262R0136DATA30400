@@ -27,28 +27,49 @@ bash run_all.sh <studentID>
 
 | Step | Script | Output |
 |------|--------|--------|
-| Fixed train/dev split (seed 42, 4,000 dev instances) | `scripts/make_split.py` | `splits/split_seed42.json` |
-| BM25 retrieval with the tuned config `configs/bm25.json` | `scripts/run_bm25.py` | `outputs/bm25/` (top-200 candidates, metrics, `<studentID>_final.csv`) |
-| Zero-shot dense retrieval (`facebook/contriever-msmarco`) and its BM25 hybrid, config `configs/dense.json` | `scripts/run_dense.py` | `outputs/dense_contriever-msmarco/`, `outputs/hybrid/` |
-| Bi-encoder fine-tuning of Contriever-msmarco on all 20k train instances (in-batch + hard negatives from the hybrid candidates), config `configs/ft_dense.json` | `scripts/train_dense.py --train_on all` | `outputs/ft_dense/ft_dense_all/` (checkpoints) |
-| Candidates from the fine-tuned bi-encoder (epoch 3) and its BM25 hybrid (dense weight 2.0) | `scripts/run_dense.py --model <checkpoint> --name ftall` | `outputs/dense_ftall/`, `outputs/hybrid_ftall/` |
-| Cross-encoder reranker (`microsoft/deberta-v3-base`) on all 20k train instances, trained listwise against negatives from the zero-shot hybrid candidates, config `configs/rerank_deberta.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_all/` (checkpoints) |
-| Cross-fitted candidates on all 20k: the train queries are split in two folds, a bi-encoder is trained on each fold, and every query takes its candidates from the model that did not see it | `scripts/crossfit.py split/merge`, `scripts/train_dense.py`, `scripts/run_dense.py` | `outputs/hybrid_cf_all/` |
-| Second DeBERTa-v3-base reranker on all 20k, same settings but negatives from the cross-fitted candidates, config `configs/rerank_deberta_cf.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_cf_all/` |
-| Scores of both rerankers (epoch 2) for the top 100 test candidates | `scripts/rerank.py --split test` | `outputs/test_rerank_deberta/`, `outputs/test_rerank_deberta_cf/` (`scores_test.npz`) |
-| Ensemble: z-scores of the two rerankers summed 1:1, text score z(sum) + 0.25 z(first stage) (CSV kept as the ablation without dates) | `scripts/ensemble.py` | `outputs/ensemble_final/<studentID>_final.csv` |
-| Review-date model added to the ensemble score (weight 0.5; CSV kept as the ablation without metadata) | `scripts/date_rerank.py --meta_weight 0`, `src/dates.py` | `outputs/date_final/<studentID>_final.csv` |
-| Review-metadata model added on top (weight 0.4; CSV kept as the ablation with the base rerankers) | `scripts/date_rerank.py --meta_weight 0.4`, `src/meta.py` | `outputs/meta_final/<studentID>_final.csv` |
-| DeBERTa-v3-large reranker on all 20k, same data and negatives as the first base reranker (lr 1e-5), config `configs/rerank_deberta_large.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_large_all/` |
-| Scores of the large reranker (epoch 2) for the top 100 test candidates, in resumable blocks of 1,000 queries | `scripts/rerank.py --split test --chunk_size 1000` | `outputs/test_rerank_deberta_large/scores_test.npz` |
-| Large reranker alone (text score z(rerank) + 0.25 z(first stage)) + review dates (0.5) + review metadata (0.4); second final Kaggle CSV | `scripts/date_rerank.py` | `outputs/large_final/<studentID>_final.csv` |
-| The same + dual softmax over all test queries (temperature 1); final Kaggle CSV | `scripts/date_rerank.py --dual_temperature 1`, `src/dual.py` | `outputs/dual_final/<studentID>_final.csv` |
+| 1. Fixed train/dev split (seed 42, 4,000 dev instances) | `scripts/make_split.py` | `splits/split_seed42.json` |
+| 2. BM25 retrieval with the tuned config `configs/bm25.json` | `scripts/run_bm25.py` | `outputs/bm25/` (top-200 candidates, metrics, `<studentID>_final.csv`) |
+| 3. Zero-shot dense retrieval (`facebook/contriever-msmarco`) and its BM25 hybrid, config `configs/dense.json` | `scripts/run_dense.py` | `outputs/dense_contriever-msmarco/`, `outputs/hybrid/` |
+| 4. Bi-encoder fine-tuning of Contriever-msmarco on all 20k train instances (in-batch + hard negatives from the hybrid candidates), config `configs/ft_dense.json` | `scripts/train_dense.py --train_on all` | `outputs/ft_dense/ft_dense_all/` (checkpoints) |
+| 5. Candidates from the fine-tuned bi-encoder (epoch 3) and its BM25 hybrid (dense weight 2.0) | `scripts/run_dense.py --model <checkpoint> --name ftall` | `outputs/dense_ftall/`, `outputs/hybrid_ftall/` |
+| 6. DeBERTa-v3-large reranker on all 20k train instances, trained listwise against negatives from the zero-shot hybrid candidates (lr 1e-5), config `configs/rerank_deberta_large.json` | `scripts/train_rerank.py --train_on all` | `outputs/rerank/rerank_deberta_large_all/` (checkpoints) |
+| 7. Scores of the large reranker (epoch 2) for the top 100 test candidates, in resumable blocks of 1,000 queries | `scripts/rerank.py --split test --chunk_size 1000` | `outputs/test_rerank_deberta_large/scores_test.npz` |
+| 8. Large reranker + review dates (0.5) + review metadata (0.4); second final Kaggle CSV | `scripts/date_rerank.py` | `outputs/large_final/<studentID>_final.csv` |
+| 9. The same + dual softmax over all test queries (temperature 1); final Kaggle CSV | `scripts/date_rerank.py --dual_temperature 1`, `src/dual.py` | `outputs/dual_final/<studentID>_final.csv` |
 
-Steps after the zero-shot hybrid need a CUDA GPU. A training step whose final checkpoint already exists is skipped,
-and an interrupted one resumes from its last saved state, so `run_all.sh` can be run again after a stop.
-The same scripts with `--train_on train16k` (and `scripts/rerank.py --split dev`, `scripts/ensemble.py --split dev`)
-give the dev results used to choose these settings. On one RTX 6000 Ada the whole script takes roughly 60 hours
-(about half of it for the large reranker: training about 19 hours, test scores about 13 hours).
+Steps 4-7 need a CUDA GPU. A step whose final output already exists is skipped, and an interrupted training step
+resumes from its last saved state, so `run_all.sh` can be run again after a stop. On one RTX 6000 Ada, running from
+scratch takes roughly 33 hours (about 1 hour for bi-encoder training and candidates, 19 hours for large reranker
+training, and 13 hours for scoring top-100 test candidates). The same scripts with `--train_on train16k` (and
+`scripts/rerank.py --split dev`, `scripts/date_rerank.py --split dev`) give the dev results used to choose these settings.
+
+### Trained checkpoints (Google Drive)
+
+To reproduce the final submissions without re-running the GPU training steps, download the trained checkpoints from
+[Google Drive](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing) and place them at:
+
+```
+outputs/ft_dense/ft_dense_all/epoch3/
+outputs/rerank/rerank_deberta_large_all/epoch2/
+```
+
+Then run `bash run_all.sh <studentID>`: steps 4 and 6 are skipped automatically, and the script runs candidate
+generation, test reranking, and final post-processing directly. (If `outputs/test_rerank_deberta_large/scores_test.npz`
+from the same Drive folder is also placed, step 7 is skipped as well and steps 8-9 reproduce both final CSVs on CPU in
+under a minute.)
+
+### Base reranker + cross-fitted ensemble ablations (optional)
+
+The intermediate `DeBERTa-v3-base` + cross-fitted ensemble ablations reported below are kept in a separate script so
+`run_all.sh` runs only the final pipeline:
+
+```bash
+bash run_ablations.sh <studentID>
+```
+
+It uses the candidates from steps 1-5 of `run_all.sh` to train the two `DeBERTa-v3-base` rerankers (`configs/rerank_deberta.json`
+and `configs/rerank_deberta_cf.json` with `scripts/crossfit.py`) and writes `outputs/ensemble_final/`, `outputs/date_final/`,
+and `outputs/meta_final/` (roughly 30 hours on one RTX 6000 Ada).
 
 Dense encoding runs on CUDA, Apple MPS, or CPU (auto-detected, fp16 on GPU). Inputs are padded to multiples of 64 tokens.
 
@@ -130,12 +151,12 @@ on dev and a held-out check set (logs: `outputs/dense_zeroshot*.tsv`).
 
 ## Results
 
-| Method | dev R@10 | dev R@100 | untuned train-16k R@10 |
-|--------|----------|-----------|------------------------|
-| BM25 (tuned) | 0.5345 | 0.8482 | 0.5361 |
-| Dense zero-shot (Contriever-msmarco) | 0.4328 | 0.7890 | 0.4291 |
-| BM25 + dense hybrid (z-score, 1:0.5) | 0.5603 | 0.8688 | 0.5644 |
-| Fine-tuned Contriever + BM25 hybrid (1:2), train16k model | 0.6970 | 0.9405 | |
+| Method | dev R@10 | dev R@100 | untuned train-16k R@10 | Kaggle public |
+|--------|----------|-----------|------------------------|---------------|
+| BM25 (tuned) | 0.5345 | 0.8482 | 0.5361 | 0.55040 |
+| Dense zero-shot (Contriever-msmarco) | 0.4328 | 0.7890 | 0.4291 | 0.43700 |
+| BM25 + dense hybrid (z-score, 1:0.5) | 0.5603 | 0.8688 | 0.5644 | 0.57679 |
+| Fine-tuned Contriever + BM25 hybrid (1:2), train16k model | 0.6970 | 0.9405 | | 0.71608 |
 
 | Reranking (top 100, w = 0.25; dev: train16k models) | dev R@10 | Kaggle public |
 |--------|----------|---------------|
