@@ -175,6 +175,7 @@ bash run_ablations.sh <studentID>
 ```
 
 Requires outputs from Steps 1–5 of `run_all.sh`. It trains two `DeBERTa-v3-base` rerankers (`configs/rerank_deberta.json` and `configs/rerank_deberta_cf.json` via `scripts/crossfit.py`) and writes `outputs/ensemble_final/`, `outputs/date_final/`, and `outputs/meta_final/` (~30 hours on 1× RTX 6000 Ada).
+To skip training, download `outputs/rerank/rerank_deberta_all/epoch2/`, `outputs/rerank/rerank_deberta_cf_all/epoch2/`, and `outputs/ft_dense/cf_all_f{0,1}/epoch3/` from the [Google Drive folder](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing); only candidate generation and test scoring then run.
 
 ### BM25 & Zero-Shot Dense Tuning (Optional)
 The tuned BM25 configuration is already saved in `configs/bm25.json`. To re-run the tuning sweeps:
