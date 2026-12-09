@@ -1,4 +1,4 @@
-# DATA304 Final Project: Which Product Are These Reviews About?
+# Final Project: Which Product Are These Reviews About?
 
 [![Python 3.9](https://img.shields.io/badge/Python-3.9-blue.svg)](https://www.python.org/)
 [![Seed 42](https://img.shields.io/badge/Seed-42-green.svg)](src/utils.py)
