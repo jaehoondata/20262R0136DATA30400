@@ -124,7 +124,21 @@ Trained checkpoints and cached test reranker scores are hosted on **[Google Driv
 | **Inference from Checkpoints** | `outputs/ft_dense/ft_dense_all/epoch3/`<br>`outputs/rerank/rerank_deberta_large_all/epoch2/` | 1× RTX 6000 Ada | **~13 hrs** | Steps 1–3, 5, 7–9 |
 | **Full Training from Scratch** | *(None)* | 1× RTX 6000 Ada | **~33 hrs** | Steps 1–9 |
 
-For the **Fast** or **Inference** mode, download the corresponding files from the [Google Drive folder](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing), place them at the paths shown above, and run `bash run_all.sh <studentID>`.
+For the **Fast** or **Inference** mode, download the corresponding files from the [Google Drive folder](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing) and place them into `outputs/` with the exact structure below (see also [`outputs/README.md`](outputs/README.md)):
+
+```text
+outputs/
+├── ft_dense/
+│   └── ft_dense_all/
+│       └── epoch3/                     # Fine-tuned Contriever checkpoint (Inference mode)
+├── rerank/
+│   └── rerank_deberta_large_all/
+│       └── epoch2/                     # DeBERTa-v3-large checkpoint (Inference mode)
+└── test_rerank_deberta_large/
+    └── scores_test.npz                 # Cached test reranker scores (Fast CPU mode)
+```
+
+Then run `bash run_all.sh <studentID>`.
 
 ### Step-by-Step Pipeline (`run_all.sh`)
 
@@ -242,5 +256,6 @@ We only use checkpoints whose official model card or paper documents their train
 │   └── gpt.py               # Logged GPT-4o mini client (catalog metadata only)
 ├── scripts/                 # CLI entry points invoked by run_all.sh & run_ablations.sh
 ├── splits/                  # Fixed train/dev split (seed 42)
+├── outputs/                 # Generated outputs & checkpoint placement guide (see outputs/README.md)
 └── gpt/                     # Logged GPT-4o mini prompts, responses, and synthetic outputs
 ```

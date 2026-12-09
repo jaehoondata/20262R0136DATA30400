@@ -1,8 +1,9 @@
 # Local-only student ID used to name the Kaggle CSV
 .student_id
 
-# Generated artifacts
-outputs/
+# Generated artifacts (keep outputs/README.md tracked)
+outputs/*
+!outputs/README.md
 *.csv
 __pycache__/
 *.pyc
