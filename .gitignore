@@ -1,7 +1,3 @@
-# Provided data (download separately, see README)
-data/*
-!data/.gitkeep
-
 # Local-only student ID used to name the Kaggle CSV
 .student_id
 

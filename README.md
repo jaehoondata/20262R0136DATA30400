@@ -92,7 +92,7 @@ Dense encoding automatically selects CUDA, Apple MPS, or CPU (using `fp16` on GP
 
 ### 2. Data Placement
 
-The raw dataset files (~191 MB total) are excluded from Git due to repository size limits. Download them from the [course Google Drive](https://drive.google.com/file/d/1vtGQnMpvHH_mGBs_fZvIOKK5yrLA5K0Q/view?usp=sharing) and place the four files under `data/`:
+The four provided dataset files (~191 MB total) are included in this repository under `data/`, so no separate download is needed after cloning. They are unmodified copies of the files on the [course Google Drive](https://drive.google.com/file/d/1vtGQnMpvHH_mGBs_fZvIOKK5yrLA5K0Q/view?usp=sharing):
 
 ```text
 data/
