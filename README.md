@@ -3,6 +3,7 @@
 [![Python 3.9](https://img.shields.io/badge/Python-3.9-blue.svg)](https://www.python.org/)
 [![Seed 42](https://img.shields.io/badge/Seed-42-green.svg)](src/utils.py)
 [![Kaggle Public Recall@10](https://img.shields.io/badge/Kaggle%20Public%20Recall%4010-0.90714-orange.svg)](#results)
+[![Dataset](https://img.shields.io/badge/Dataset-Google%20Drive-34A853.svg)](https://drive.google.com/file/d/1vtGQnMpvHH_mGBs_fZvIOKK5yrLA5K0Q/view?usp=sharing)
 [![Checkpoints](https://img.shields.io/badge/Checkpoints-Google%20Drive-4285F4.svg)](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing)
 
 Given five user reviews of a single unidentified product, retrieve the **top 10 most likely products** from a **50,000-item catalog** (evaluated by **Recall@10**).
