@@ -40,11 +40,11 @@ Our final solution is a four-stage retrieve-and-rerank pipeline that combines le
   ├─► Stage 3: Probabilistic Review-Signal Scoring
   │     + 0.5 × Review-Date Log-Likelihood (catalog prior + train posterior)
   │     + 0.4 × Review-Metadata Log-Likelihood (rating, helpful votes, verified)
-  │                                  └─► outputs/large_final/<studentID>_final.csv (0.89686)
+  │                                  └─► outputs/large_final/studentID_final.csv (0.89686)
   │
   └─► Stage 4: Global Post-Processing
         Dual Softmax across test queries & candidates (T = 1.0)
-                                     └─► outputs/dual_final/<studentID>_final.csv  (0.90714)
+                                     └─► outputs/dual_final/studentID_final.csv  (0.90714)
 ```
 
 ---
@@ -106,53 +106,44 @@ data/
 
 ## Reproducing the Final Submissions
 
-Everything in the final pipeline is orchestrated by a single resumable script:
+Everything in the final pipeline is orchestrated by a single resumable script with three modes:
 
 ```bash
-bash run_all.sh <studentID>
+bash run_all.sh              # = fast (default)
+bash run_all.sh fast         # CPU, < 1 min
+bash run_all.sh checkpoint   # CUDA GPU, ~13 hrs
+bash run_all.sh full         # CUDA GPU, ~33 hrs
 ```
 
-> **Resume & Auto-Skip:** Any step whose final artifact already exists is automatically skipped, and interrupted training resumes from its last saved checkpoint. You can safely re-run `run_all.sh` after any interruption.
+Trained checkpoints and cached test reranker scores are hosted on **[Google Drive](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing)**. Download the whole folder and merge its `outputs/` into this repository's `outputs/` (layout in [`outputs/README.md`](outputs/README.md)); each mode uses only the files it needs:
 
-### Reproduction Modes (Using Pretrained Checkpoints on Google Drive)
+| Mode | Uses from Google Drive | Hardware | Est. Runtime | Steps Executed | Final CSVs |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| **`fast`** (default) | `outputs/test_rerank_deberta_large/scores_test.npz` | CPU | **< 1 min** | 8–9 | `outputs/{dual,large}_final/` |
+| **`checkpoint`** | `outputs/ft_dense/ft_dense_all/epoch3/`<br>`outputs/rerank/rerank_deberta_large_all/epoch2/` | 1× RTX 6000 Ada | **~13 hrs** | 1–3, 5, 7–9 | `outputs/checkpoint/{dual,large}_final/` |
+| **`full`** | *(nothing)* | 1× RTX 6000 Ada | **~33 hrs** | 1–9 | `outputs/full/{dual,large}_final/` |
 
-Trained checkpoints and cached test reranker scores are hosted on **[Google Drive](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing)**. Depending on your available compute, choose one of three reproduction paths:
+- Each mode writes to its own folder, so the downloaded scores never replace the scores a heavier mode recomputes, and the modes never overwrite each other's results. A missing required file stops the script with the path to download.
+- `fast` reproduces the submitted CSVs byte-for-byte. `checkpoint` and `full` recompute on the GPU, so small floating-point differences between GPUs can change a few rankings.
+- An optional second argument sets the CSV file name `<name>_final.csv` (e.g. `bash run_all.sh fast myname`); the default is `studentID`. It does not change any result.
 
-| Mode | Required Files from Google Drive | Hardware | Est. Runtime | Steps Executed |
-| :--- | :--- | :--- | :---: | :--- |
-| **Fast (Post-processing only)** | `outputs/test_rerank_deberta_large/scores_test.npz` | CPU | **< 1 min** | Steps 8–9 |
-| **Inference from Checkpoints** | `outputs/ft_dense/ft_dense_all/epoch3/`<br>`outputs/rerank/rerank_deberta_large_all/epoch2/` | 1× RTX 6000 Ada | **~13 hrs** | Steps 1–3, 5, 7–9 |
-| **Full Training from Scratch** | *(None)* | 1× RTX 6000 Ada | **~33 hrs** | Steps 1–9 |
-
-For the **Fast** or **Inference** mode, download the corresponding files from the [Google Drive folder](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing) and place them into `outputs/` with the exact structure below (see also [`outputs/README.md`](outputs/README.md)):
-
-```text
-outputs/
-├── ft_dense/
-│   └── ft_dense_all/
-│       └── epoch3/                     # Fine-tuned Contriever checkpoint (Inference mode)
-├── rerank/
-│   └── rerank_deberta_large_all/
-│       └── epoch2/                     # DeBERTa-v3-large checkpoint (Inference mode)
-└── test_rerank_deberta_large/
-    └── scores_test.npz                 # Cached test reranker scores (Fast CPU mode)
-```
-
-Then run `bash run_all.sh <studentID>`.
+> **Resume & Auto-Skip:** Within a mode, any step whose final artifact already exists is skipped, and interrupted training or test scoring resumes from its last saved state. You can safely re-run the same command after any interruption.
 
 ### Step-by-Step Pipeline (`run_all.sh`)
+
+Steps 1–7 run only in `checkpoint` and `full` mode (4 and 6 only in `full`). Output paths of steps 7–9 are relative to `outputs/` in `fast` mode, `outputs/checkpoint/` in `checkpoint` mode, and `outputs/full/` in `full` mode.
 
 | Step | Description | Script / Config | Output |
 | :---: | :--- | :--- | :--- |
 | 1 | Fixed train/dev split (seed `42`, 4,000 dev queries) | `scripts/make_split.py` | `splits/split_seed42.json` |
 | 2 | Field-weighted BM25 retrieval (top-200) | `scripts/run_bm25.py`<br>`configs/bm25.json` | `outputs/bm25/` |
 | 3 | Zero-shot `contriever-msmarco` + BM25 hybrid (training negatives) | `scripts/run_dense.py`<br>`configs/dense.json` | `outputs/dense_contriever-msmarco/`<br>`outputs/hybrid/` |
-| 4 | Fine-tune Contriever bi-encoder on all 20k train instances (~1h) | `scripts/train_dense.py --train_on all`<br>`configs/ft_dense.json` | `outputs/ft_dense/ft_dense_all/` |
-| 5 | Fine-tuned bi-encoder (epoch 3) + BM25 hybrid (`w_dense = 2.0`) | `scripts/run_dense.py --name ftall` | `outputs/dense_ftall/`<br>`outputs/hybrid_ftall/` |
-| 6 | Listwise `DeBERTa-v3-large` reranker on all 20k (`lr = 1e-5`, ~19h) | `scripts/train_rerank.py --train_on all`<br>`configs/rerank_deberta_large.json` | `outputs/rerank/rerank_deberta_large_all/` |
-| 7 | Score top-100 test candidates in resumable 1,000-query chunks (~13h) | `scripts/rerank.py --split test --chunk_size 1000` | `outputs/test_rerank_deberta_large/scores_test.npz` |
-| 8 | Add review-date (`0.5`) + review-metadata (`0.4`) scores | `scripts/date_rerank.py` | `outputs/large_final/<studentID>_final.csv` |
-| 9 | Apply dual softmax (`T = 1.0`) over all test queries | `scripts/date_rerank.py --dual_temperature 1`<br>`src/dual.py` | **`outputs/dual_final/<studentID>_final.csv`** |
+| 4 | Fine-tune Contriever bi-encoder on all 20k train instances (~1h; `full` only) | `scripts/train_dense.py --train_on all`<br>`configs/ft_dense.json` | `outputs/full/ft_dense_all/` |
+| 5 | Fine-tuned bi-encoder (epoch 3) + BM25 hybrid (`w_dense = 2.0`) | `scripts/run_dense.py --name ftall` (`ftall_full` in `full`) | `outputs/hybrid_ftall/` (`outputs/hybrid_ftall_full/`) |
+| 6 | Listwise `DeBERTa-v3-large` reranker on all 20k (`lr = 1e-5`, ~19h; `full` only) | `scripts/train_rerank.py --train_on all`<br>`configs/rerank_deberta_large.json` | `outputs/full/rerank_deberta_large_all/` |
+| 7 | Score top-100 test candidates in resumable 1,000-query chunks (~13h) | `scripts/rerank.py --split test --chunk_size 1000` | `test_rerank_deberta_large/scores_test.npz` |
+| 8 | Add review-date (`0.5`) + review-metadata (`0.4`) scores | `scripts/date_rerank.py` | `large_final/studentID_final.csv` |
+| 9 | Apply dual softmax (`T = 1.0`) over all test queries | `scripts/date_rerank.py --dual_temperature 1`<br>`src/dual.py` | **`dual_final/studentID_final.csv`** |
 
 > **Dev Evaluation:** Running the same training and scoring scripts with `--train_on train16k` and `--split dev` (`scripts/rerank.py --split dev`, `scripts/date_rerank.py --split dev`) reproduces the dev metrics used for hyperparameter selection.
 
@@ -185,10 +176,10 @@ Then run `bash run_all.sh <studentID>`.
 The intermediate `DeBERTa-v3-base` + cross-fitted ensemble ablations are kept in a separate script so `run_all.sh` stays focused on the final pipeline:
 
 ```bash
-bash run_ablations.sh <studentID>
+bash run_ablations.sh
 ```
 
-Requires outputs from Steps 1–5 of `run_all.sh`. It trains two `DeBERTa-v3-base` rerankers (`configs/rerank_deberta.json` and `configs/rerank_deberta_cf.json` via `scripts/crossfit.py`) and writes `outputs/ensemble_final/`, `outputs/date_final/`, and `outputs/meta_final/` (~30 hours on 1× RTX 6000 Ada).
+Requires the candidates written by `bash run_all.sh checkpoint`. It trains two `DeBERTa-v3-base` rerankers (`configs/rerank_deberta.json` and `configs/rerank_deberta_cf.json` via `scripts/crossfit.py`) and writes `outputs/ensemble_final/`, `outputs/date_final/`, and `outputs/meta_final/` (~30 hours on 1× RTX 6000 Ada).
 To skip training, download `outputs/rerank/rerank_deberta_all/epoch2/`, `outputs/rerank/rerank_deberta_cf_all/epoch2/`, and `outputs/ft_dense/cf_all_f{0,1}/epoch3/` from the [Google Drive folder](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing); only candidate generation and test scoring then run.
 
 ### BM25 & Zero-Shot Dense Tuning (Optional)

@@ -4,26 +4,28 @@ This directory stores intermediate retrieval candidates, trained model checkpoin
 
 ## Placing Files Downloaded from Google Drive
 
-To reproduce the final submissions without retraining from scratch, download the artifacts from **[Google Drive](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing)** and place them using the exact directory layout below:
+Download the whole **[Google Drive folder](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing)** and merge its `outputs/` into this directory. The final pipeline uses:
 
 ```text
 outputs/
 ├── ft_dense/
 │   └── ft_dense_all/
-│       └── epoch3/                     # Fine-tuned Contriever checkpoint (Inference mode)
+│       └── epoch3/                     # Fine-tuned Contriever checkpoint (checkpoint mode)
 ├── rerank/
 │   └── rerank_deberta_large_all/
-│       └── epoch2/                     # DeBERTa-v3-large checkpoint (Inference mode)
+│       └── epoch2/                     # DeBERTa-v3-large checkpoint (checkpoint mode)
 └── test_rerank_deberta_large/
-    └── scores_test.npz                 # Cached test reranker scores (Fast CPU mode, < 1 min)
+    └── scores_test.npz                 # Cached test reranker scores (fast mode)
 ```
+
+The other checkpoints in the folder (`rerank/rerank_deberta_all/`, `rerank/rerank_deberta_cf_all/`, `ft_dense/cf_all_f{0,1}/`) are only for `run_ablations.sh`.
 
 Then run from the repository root:
 
 ```bash
-bash run_all.sh <studentID>
+bash run_all.sh              # fast (default): CPU, < 1 min  -> outputs/{dual,large}_final/
+bash run_all.sh checkpoint   # CUDA GPU, ~13 hrs             -> outputs/checkpoint/{dual,large}_final/
+bash run_all.sh full         # CUDA GPU, ~33 hrs             -> outputs/full/{dual,large}_final/
 ```
 
-- **Fast CPU mode (< 1 min):** Place only `test_rerank_deberta_large/scores_test.npz` — Steps 1–7 are skipped automatically and Steps 8–9 generate both final CSVs (`large_final/` and `dual_final/`).
-- **Inference from Checkpoints (~13 hrs, 1× GPU):** Place `ft_dense/ft_dense_all/epoch3/` and `rerank/rerank_deberta_large_all/epoch2/` — Steps 4 and 6 are skipped automatically.
-- **Full Training from Scratch (~33 hrs, 1× GPU):** Leave this folder empty (do not create empty `epoch3/` or `epoch2/` directories) and run `bash run_all.sh <studentID>`.
+Each mode reads only the files it needs and writes to its own folder, so keeping all downloaded files in place is safe: `checkpoint` recomputes the test scores instead of reusing `test_rerank_deberta_large/scores_test.npz`, and `full` trains new models under `outputs/full/` instead of loading the downloaded checkpoints.

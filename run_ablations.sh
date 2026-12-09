@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproduce the DeBERTa-v3-base + cross-fitted ensemble ablations (not needed for the final large submissions).
-# Usage: bash run_ablations.sh [studentID] [data_dir]
-# Requires outputs from steps 1-5 of run_all.sh (bm25, zero-shot hybrid, and fine-tuned hybrid candidates).
+# Usage: bash run_ablations.sh [name] [data_dir]   (name only sets the CSV file name; default as in run_all.sh)
+# Requires the BM25, zero-shot hybrid, and fine-tuned hybrid candidates written by bash run_all.sh checkpoint.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -16,7 +16,7 @@ RERANK_WEIGHT=0.25
 
 for req in outputs/bm25/candidates_train.npz outputs/hybrid/candidates_train.npz outputs/hybrid_ftall/candidates_test.npz; do
   if [ ! -e "$req" ]; then
-    echo "Missing prerequisite: $req (run steps 1-5 of run_all.sh first)" >&2
+    echo "Missing prerequisite: $req (run bash run_all.sh checkpoint first)" >&2
     exit 1
   fi
 done
