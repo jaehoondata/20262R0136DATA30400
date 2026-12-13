@@ -2,8 +2,8 @@
 
 --mode keywords: review-style keywords and one synthetic review per product (gpt/expansions.jsonl).
 --mode reviews: --n_reviews synthetic reviews per product (gpt/synth_reviews.jsonl), used as extra training pairs.
- Requests and responses go to gpt/calls.jsonl, parsed results to
-gpt/expansions.jsonl. Items already in the expansions file are skipped, so a rerun never repeats a successful call.
+Requests go to gpt/prompts.jsonl and responses to gpt/outputs.jsonl (matched by call number), parsed
+results to gpt/expansions.jsonl. Items already in the expansions file are skipped, so a rerun never repeats a successful call.
 The first batch runs alone; if its response cannot be parsed, nothing else is sent.
 """
 import argparse
@@ -25,7 +25,7 @@ def main():
     ap.add_argument("--batch", type=int, default=50)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--max_calls", type=int, required=True, help="most requests this run may send")
-    ap.add_argument("--log", default="gpt/calls.jsonl")
+    ap.add_argument("--log_dir", default="gpt", help="prompts.jsonl and outputs.jsonl go here")
     ap.add_argument("--out", help="default: gpt/expansions.jsonl (keywords) or gpt/synth_reviews.jsonl (reviews)")
     ap.add_argument("--mode", choices=("keywords", "reviews"), default="keywords")
     ap.add_argument("--n_reviews", type=int, default=3)
@@ -40,7 +40,7 @@ def main():
     done = {json.loads(line)["item_id"] for line in out.open()} if out.exists() else set()
     todo = [i for i in ids if i not in done]
     batches = [todo[s:s + args.batch] for s in range(0, len(todo), args.batch)][:args.max_calls]
-    client = Client(args.log)
+    client = Client(args.log_dir)
     print(f"{len(done)} items done, {len(todo)} to do | sending {len(batches)} calls "
           f"({client.calls}/{CALL_LIMIT} used so far)", flush=True)
 

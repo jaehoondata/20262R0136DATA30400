@@ -94,18 +94,19 @@ def parse_items(text, item_ids):
 class Client:
     """Chat-completions client that refuses to exceed CALL_LIMIT requests in total across all runs of the log."""
 
-    def __init__(self, log_path, timeout=300):
+    def __init__(self, log_dir, timeout=300):
+        """Every request goes to <log_dir>/prompts.jsonl and its response to <log_dir>/outputs.jsonl (same call number)."""
         self.key = os.environ["OPENAI_API_KEY"]
-        self.log_path = Path(log_path)
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_dir = Path(log_dir)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.prompt_log, self.output_log = log_dir / "prompts.jsonl", log_dir / "outputs.jsonl"
         self.timeout = timeout
         self.lock = threading.Lock()
-        self.calls = 0
-        if self.log_path.exists():
-            self.calls = sum(json.loads(line)["type"] == "request" for line in self.log_path.open())
+        self.calls = sum(1 for _ in self.prompt_log.open()) if self.prompt_log.exists() else 0
 
-    def _log(self, record):
-        with self.log_path.open("a", encoding="utf-8") as f:
+    @staticmethod
+    def _log(path, record):
+        with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def chat(self, messages, max_tokens=8000):
@@ -117,10 +118,10 @@ class Client:
                 raise RuntimeError(f"call limit of {CALL_LIMIT} reached")
             self.calls += 1
             n = self.calls
-            self._log({"type": "request", "call": n, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **body})
+            self._log(self.prompt_log, {"call": n, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **body})
         req = urllib.request.Request(API, json.dumps(body).encode(), {"Authorization": f"Bearer {self.key}",
                                                                       "Content-Type": "application/json"})
-        record = {"type": "response", "call": n}
+        record = {"call": n}
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 res = json.loads(r.read())
@@ -132,5 +133,5 @@ class Client:
         except Exception as e:  # timeouts, connection errors, malformed responses
             record.update(output=None, error=f"{type(e).__name__}: {e}")
         with self.lock:
-            self._log(record)
+            self._log(self.output_log, record)
         return n, record["output"]

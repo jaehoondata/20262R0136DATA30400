@@ -236,7 +236,7 @@ We only use checkpoints whose official model card or paper documents their train
 
 - **Total API calls:** `890 / 1,000` allowed calls, routed exclusively through [`src/gpt.py`](src/gpt.py).
 - **Privacy guarantee:** Only **product catalog metadata** (`title`, `store`, `features`, `description`) was sent—**never review text**.
-- **Full prompt/output logs:** Recorded in [`gpt/calls.jsonl`](gpt/calls.jsonl).
+- **Full prompt/output logs (separate files):** every request in [`gpt/prompts.jsonl`](gpt/prompts.jsonl), its response in [`gpt/outputs.jsonl`](gpt/outputs.jsonl), matched by the `call` number (890 each).
   - `scripts/gpt_expand.py --mode keywords`: review-style keywords + 1 synthetic review for 1,911 products (`gpt/expansions.jsonl`, 40 calls).
   - `scripts/gpt_expand.py --mode reviews`: 3 synthetic reviews for 33,475 non-train16k products (`gpt/synth_reviews.jsonl`, 850 calls).
 - **Final pipeline usage:** Neither synthetic expansion improved dev Recall@10 (`scripts/train_dense.py --synthetic`), so **no GPT outputs are used in the final pipeline**.
