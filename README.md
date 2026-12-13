@@ -2,7 +2,7 @@
 
 [![Python 3.9](https://img.shields.io/badge/Python-3.9-blue.svg)](https://www.python.org/)
 [![Seed 42](https://img.shields.io/badge/Seed-42-green.svg)](src/utils.py)
-[![Kaggle Public Recall@10](https://img.shields.io/badge/Kaggle%20Public%20Recall%4010-0.90714-orange.svg)](#results)
+[![Kaggle Public Recall@10](https://img.shields.io/badge/Kaggle%20Public%20Recall%4010-0.91157-orange.svg)](#results)
 [![Dataset](https://img.shields.io/badge/Dataset-Google%20Drive-34A853.svg)](https://drive.google.com/file/d/1vtGQnMpvHH_mGBs_fZvIOKK5yrLA5K0Q/view?usp=sharing)
 [![Checkpoints](https://img.shields.io/badge/Checkpoints-Google%20Drive-4285F4.svg)](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing)
 
@@ -34,7 +34,9 @@ Our final solution is a four-stage retrieve-and-rerank pipeline that combines le
   │     Field-weighted BM25 + Fine-tuned Contriever-msmarco (1 : 2.0)
   │
   ├─► Stage 2: Cross-Encoder Reranking
-  │     DeBERTa-v3-large (listwise training on all 20k train instances)
+  │     Two DeBERTa-v3-large rerankers (listwise training on all 20k train instances), equal-weight z-score ensemble:
+  │       large    : negatives from the zero-shot hybrid
+  │       large-cf : negatives from cross-fitted fine-tuned hybrid candidates
   │     Fused with Stage 1 score (w = 0.25)
   │
   ├─► Stage 3: Probabilistic Review-Signal Scoring
@@ -44,7 +46,8 @@ Our final solution is a four-stage retrieve-and-rerank pipeline that combines le
   │
   └─► Stage 4: Global Post-Processing
         Dual Softmax across test queries & candidates (T = 1.0)
-                                     └─► outputs/dual_final/studentID_final.csv  (0.90714)
+                                     ├─► outputs/ens_dual_final/studentID_final.csv  (0.91157, large + large-cf)
+                                     └─► outputs/dual_final/studentID_final.csv      (0.90714, large only)
 ```
 
 ---
@@ -74,7 +77,10 @@ For stages using review dates or metadata, Dev R@10 is reported as **`exact / mi
 | + Review-metadata model | 0.8237 / 0.8427 | 0.88458 |
 | `DeBERTa-v3-large` reranker (text only) | 0.8070 | — |
 | `DeBERTa-v3-large` + review dates + review metadata | 0.8448 / 0.8607 | 0.89686 |
-| **+ Dual softmax (`T = 1.0`, Final Pipeline)** | **0.8380 / 0.8715** | **0.90714** |
+| + Dual softmax (`T = 1.0`) | 0.8380 / 0.8715 | 0.90714 |
+| **+ Cross-fitted `DeBERTa-v3-large` ensemble (`1 : 1`, Final Pipeline)** | **0.8452 / 0.8756** | **0.91157** |
+
+The large-cf ensemble was judged on dev with a rule fixed before its results (gain over the single large pipeline with a 95% paired-bootstrap lower bound above 0 and positive on both dev halves): `+0.73%p` `[+0.22, +1.23]` on `exact`, still significant after a Holm correction over the five tests run that day. Its gain comes only from queries whose answer is not a training product (`mix40` `+0.41%p`); Kaggle Public moved by `+0.44%p`.
 
 ---
 
@@ -88,7 +94,7 @@ conda activate data304
 pip install -r requirements.txt
 ```
 
-Dense encoding automatically selects CUDA, Apple MPS, or CPU (using `fp16` on GPU, with inputs padded to multiples of 64 tokens). Full neural training and test reranking (Steps 4–7) require a CUDA GPU.
+Dense encoding automatically selects CUDA, Apple MPS, or CPU (using `fp16` on GPU, with inputs padded to multiples of 64 tokens). Full neural training and test reranking (Steps 4–7 and 10–12) require a CUDA GPU.
 
 ### 2. Data Placement
 
@@ -111,19 +117,20 @@ Everything in the final pipeline is orchestrated by a single resumable script wi
 ```bash
 bash run_all.sh              # = fast (default)
 bash run_all.sh fast         # CPU, < 1 min
-bash run_all.sh checkpoint   # CUDA GPU, ~13 hrs
-bash run_all.sh full         # CUDA GPU, ~33 hrs
+bash run_all.sh checkpoint   # CUDA GPU, ~29 hrs
+bash run_all.sh full         # CUDA GPU, ~68 hrs
 ```
 
 Trained checkpoints and cached test reranker scores are hosted on **[Google Drive](https://drive.google.com/drive/folders/1SbIhe0Bpq5oxi_yquArmyeSQa4HLT8iI?usp=sharing)**. Download the whole folder and merge its `outputs/` into this repository's `outputs/` (layout in [`outputs/README.md`](outputs/README.md)); each mode uses only the files it needs:
 
 | Mode | Uses from Google Drive | Hardware | Est. Runtime | Steps Executed | Final CSVs |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| **`fast`** (default) | `outputs/test_rerank_deberta_large/scores_test.npz` | CPU | **< 1 min** | 8–9 | `outputs/{dual,large}_final/` |
-| **`checkpoint`** | `outputs/ft_dense/ft_dense_all/epoch3/`<br>`outputs/rerank/rerank_deberta_large_all/epoch2/` | 1× RTX 6000 Ada | **~13 hrs** | 1–3, 5, 7–9 | `outputs/checkpoint/{dual,large}_final/` |
-| **`full`** | *(nothing)* | 1× RTX 6000 Ada | **~33 hrs** | 1–9 | `outputs/full/{dual,large}_final/` |
+| **`fast`** (default) | `outputs/test_rerank_deberta_large/scores_test.npz`<br>`outputs/test_rerank_deberta_large_cf/scores_test.npz` | CPU | **< 1 min** | 8–9, 13 | `outputs/{ens_dual,dual,large}_final/` |
+| **`checkpoint`** | `outputs/ft_dense/ft_dense_all/epoch3/`<br>`outputs/rerank/rerank_deberta_large_all/epoch2/`<br>`outputs/rerank/rerank_deberta_large_cf_all/epoch2/` | 1× RTX 6000 Ada | **~29 hrs** | 1–3, 5, 7–9, 12–13 | `outputs/checkpoint/{ens_dual,dual,large}_final/` |
+| **`full`** | *(nothing)* | 1× RTX 6000 Ada | **~68 hrs** | 1–13 | `outputs/full/{ens_dual,dual,large}_final/` |
 
 - Each mode writes to its own folder, so the downloaded scores never replace the scores a heavier mode recomputes, and the modes never overwrite each other's results. A missing required file stops the script with the path to download.
+- The two final Kaggle submissions are `ens_dual_final` (large + large-cf) and `dual_final` (large only); `large_final` is the ablation without dual softmax.
 - `fast` reproduces the submitted CSVs byte-for-byte. `checkpoint` and `full` recompute on the GPU, so small floating-point differences between GPUs can change a few rankings.
 - An optional second argument sets the CSV file name `<name>_final.csv` (e.g. `bash run_all.sh fast myname`); the default is `studentID`. It does not change any result.
 
@@ -131,7 +138,7 @@ Trained checkpoints and cached test reranker scores are hosted on **[Google Driv
 
 ### Step-by-Step Pipeline (`run_all.sh`)
 
-Steps 1–7 run only in `checkpoint` and `full` mode (4 and 6 only in `full`). Output paths of steps 7–9 are relative to `outputs/` in `fast` mode, `outputs/checkpoint/` in `checkpoint` mode, and `outputs/full/` in `full` mode.
+Steps 1–7 and 10–12 run only in `checkpoint` and `full` mode (4, 6, 10, and 11 only in `full`); the script runs them in the order 1–7, 10–12, 8–9, 13. Output paths of steps 7–9 and 12–13 are relative to `outputs/` in `fast` mode, `outputs/checkpoint/` in `checkpoint` mode, and `outputs/full/` in `full` mode.
 
 | Step | Description | Script / Config | Output |
 | :---: | :--- | :--- | :--- |
@@ -144,6 +151,12 @@ Steps 1–7 run only in `checkpoint` and `full` mode (4 and 6 only in `full`). O
 | 7 | Score top-100 test candidates in resumable 1,000-query chunks (~13h) | `scripts/rerank.py --split test --chunk_size 1000` | `test_rerank_deberta_large/scores_test.npz` |
 | 8 | Add review-date (`0.5`) + review-metadata (`0.4`) scores | `scripts/date_rerank.py` | `large_final/studentID_final.csv` |
 | 9 | Apply dual softmax (`T = 1.0`) over all test queries | `scripts/date_rerank.py --dual_temperature 1`<br>`src/dual.py` | **`dual_final/studentID_final.csv`** |
+| 10 | Cross-fitted candidates on all 20k: two bi-encoders, each trained on one half and applied to the other (~30 min; `full` only) | `scripts/crossfit.py`<br>`scripts/train_dense.py`, `scripts/run_dense.py` | `outputs/full/ft_dense/cf_all_f{0,1}/`<br>`outputs/hybrid_cf_all/` |
+| 11 | Second `DeBERTa-v3-large` reranker ("large-cf") on all 20k, negatives from step 10 (same settings as step 6, ~19h; `full` only) | `scripts/train_rerank.py --train_on all`<br>`configs/rerank_deberta_large_cf.json` | `outputs/full/rerank_deberta_large_cf_all/` |
+| 12 | Score the same top-100 test candidates with large-cf (~16h) | `scripts/rerank.py --split test --chunk_size 1000` | `test_rerank_deberta_large_cf/scores_test.npz` |
+| 13 | Equal-weight z-score ensemble of steps 7 and 12 + dates + metadata + dual softmax | `scripts/date_rerank.py --scores <large> <large-cf> --dual_temperature 1` | **`ens_dual_final/studentID_final.csv`** |
+
+> **Shared cross-fit candidates:** Step 10 writes `outputs/hybrid_cf_all/`, the same path as `run_ablations.sh` step A2. Delete it before a `full` run if you ran the ablations with the downloaded fold checkpoints and want `full` to rebuild it from scratch.
 
 > **Dev Evaluation:** Running the same training and scoring scripts with `--train_on train16k` and `--split dev` (`scripts/rerank.py --split dev`, `scripts/date_rerank.py --split dev`) reproduces the dev metrics used for hyperparameter selection.
 
@@ -166,7 +179,12 @@ Steps 1–7 run only in `checkpoint` and `full` mode (4 and 6 only in `full`). O
 ### 3. Dual Softmax Post-Processing (`src/dual.py`)
 - **Motivation:** Generic "hub" products score highly across many queries even though each product matches at most a few queries.
 - **Model:** Normalizes the Stage-3 candidate scores twice—row-wise over each query's candidates and column-wise over all queries containing that candidate—and sums the two log-softmaxes with temperature `T = 1.0` (chosen on dev prior to date/metadata modeling).
-- **Effect & Compliance:** Uses only model scores on test queries (no labels, no review text; confirmed allowed by TA on 2026-12-08). Effect on dev is `-0.68%p` (`exact`) and `+1.08%p` (`mix40`), and `+1.03%p` on Kaggle Public LB. Both final CSVs (with and without dual softmax) are generated by `run_all.sh`.
+- **Effect & Compliance:** Uses only model scores on test queries (no labels, no review text; confirmed allowed by TA on 2026-12-08). Effect on dev is `-0.68%p` (`exact`) and `+1.08%p` (`mix40`), and `+1.03%p` on Kaggle Public LB. The CSV without dual softmax (`large_final`) is still generated by `run_all.sh` as an ablation.
+
+### 4. Cross-Fitted Reranker Ensemble (`configs/rerank_deberta_large_cf.json`)
+- **Motivation:** The first large reranker draws its training negatives from the zero-shot hybrid, which ranks the gold item lower than the fine-tuned hybrid used at test time. A second reranker trained on harder, test-like negatives makes different errors.
+- **Model:** Same `DeBERTa-v3-large` settings as the first reranker; only the negatives change. They come from cross-fitted fine-tuned hybrid candidates (`scripts/crossfit.py`): each training query's candidates are produced by a bi-encoder trained on the other half of the train set, so no query's negatives come from a model that saw it.
+- **Scoring:** `z(z(large) + z(large-cf)) + 0.25 × z(first stage)`, then dates, metadata, and dual softmax exactly as above. The `1 : 1` weight was fixed in advance, not tuned.
 
 ---
 
@@ -229,7 +247,7 @@ We only use checkpoints whose official model card or paper documents their train
 
 ```text
 .
-├── run_all.sh               # End-to-end reproduction of the final pipeline (Steps 1–9)
+├── run_all.sh               # End-to-end reproduction of the final pipeline (Steps 1–13)
 ├── run_ablations.sh         # DeBERTa-v3-base + cross-fitted ensemble ablations
 ├── requirements.txt         # Python dependencies
 ├── configs/                 # JSON configs for BM25, bi-encoder, and cross-encoder runs

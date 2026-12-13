@@ -12,10 +12,14 @@ outputs/
 │   └── ft_dense_all/
 │       └── epoch3/                     # Fine-tuned Contriever checkpoint (checkpoint mode)
 ├── rerank/
-│   └── rerank_deberta_large_all/
-│       └── epoch2/                     # DeBERTa-v3-large checkpoint (checkpoint mode)
-└── test_rerank_deberta_large/
-    └── scores_test.npz                 # Cached test reranker scores (fast mode)
+│   ├── rerank_deberta_large_all/
+│   │   └── epoch2/                     # DeBERTa-v3-large checkpoint (checkpoint mode)
+│   └── rerank_deberta_large_cf_all/
+│       └── epoch2/                     # DeBERTa-v3-large, cross-fitted negatives (checkpoint mode)
+├── test_rerank_deberta_large/
+│   └── scores_test.npz                 # Cached test scores of large (fast mode)
+└── test_rerank_deberta_large_cf/
+    └── scores_test.npz                 # Cached test scores of large-cf (fast mode)
 ```
 
 The other checkpoints in the folder (`rerank/rerank_deberta_all/`, `rerank/rerank_deberta_cf_all/`, `ft_dense/cf_all_f{0,1}/`) are only for `run_ablations.sh`.
@@ -23,9 +27,9 @@ The other checkpoints in the folder (`rerank/rerank_deberta_all/`, `rerank/reran
 Then run from the repository root:
 
 ```bash
-bash run_all.sh              # fast (default): CPU, < 1 min  -> outputs/{dual,large}_final/
-bash run_all.sh checkpoint   # CUDA GPU, ~13 hrs             -> outputs/checkpoint/{dual,large}_final/
-bash run_all.sh full         # CUDA GPU, ~33 hrs             -> outputs/full/{dual,large}_final/
+bash run_all.sh              # fast (default): CPU, < 1 min  -> outputs/{ens_dual,dual,large}_final/
+bash run_all.sh checkpoint   # CUDA GPU, ~29 hrs             -> outputs/checkpoint/{ens_dual,dual,large}_final/
+bash run_all.sh full         # CUDA GPU, ~68 hrs             -> outputs/full/{ens_dual,dual,large}_final/
 ```
 
-Each mode reads only the files it needs and writes to its own folder, so keeping all downloaded files in place is safe: `checkpoint` recomputes the test scores instead of reusing `test_rerank_deberta_large/scores_test.npz`, and `full` trains new models under `outputs/full/` instead of loading the downloaded checkpoints.
+Each mode reads only the files it needs and writes to its own folder, so keeping all downloaded files in place is safe: `checkpoint` recomputes the test scores instead of reusing the cached `scores_test.npz` files, and `full` trains new models under `outputs/full/` instead of loading the downloaded checkpoints.

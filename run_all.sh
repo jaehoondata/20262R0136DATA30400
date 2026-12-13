@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Reproduce the final submissions. Usage: bash run_all.sh [fast|checkpoint|full] [name] [data_dir]
 #
-#   fast        (default, CPU, < 1 min)  Steps 8-9 from the cached test reranker scores on Google Drive.
-#   checkpoint  (CUDA GPU, ~13 h)        Steps 1-3, 5, 7-9: recompute the test reranker scores from the trained
-#                                        bi-encoder and DeBERTa-v3-large checkpoints on Google Drive.
-#   full        (CUDA GPU, ~33 h)        Steps 1-9: train both models from scratch, then score and post-process.
+#   fast        (default, CPU, < 1 min)  Steps 8-9, 13 from the cached test reranker scores on Google Drive.
+#   checkpoint  (CUDA GPU, ~29 h)        Steps 1-3, 5, 7-9, 12-13: recompute the test reranker scores from the trained
+#                                        bi-encoder and the two DeBERTa-v3-large checkpoints on Google Drive.
+#   full        (CUDA GPU, ~68 h)        Steps 1-13: train all models from scratch, then score and post-process.
 #
 # Put the whole Google Drive folder into outputs/ (see README); each mode uses only the files it needs and writes
 # its results to its own folder, so downloaded files never short-circuit a heavier mode:
-#   fast -> outputs/{large_final,dual_final}/   checkpoint -> outputs/checkpoint/...   full -> outputs/full/...
+#   fast -> outputs/{ens_dual_final,dual_final,large_final}/   checkpoint -> outputs/checkpoint/...
+#   full -> outputs/full/...
+# Final Kaggle submissions: ens_dual_final (large + large-cf ensemble) and dual_final (large only).
 # The optional name sets the CSV file name <name>_final.csv (default: the git-ignored file .student_id if present,
 # else "studentID"); it does not change any result.
 # Each step whose final output already exists is skipped, and interrupted training resumes from its last saved state.
@@ -56,23 +58,27 @@ require() {
 case "$MODE" in
   fast)
     SCORES=outputs/test_rerank_deberta_large/scores_test.npz
+    CF_SCORES=outputs/test_rerank_deberta_large_cf/scores_test.npz
     OUT=outputs
-    require "$SCORES" ;;
+    require "$SCORES" "$CF_SCORES" ;;
   checkpoint)
     DENSE_CKPT="outputs/ft_dense/ft_dense_all/epoch${DENSE_EPOCH}"
     RERANK_CKPT="outputs/rerank/rerank_deberta_large_all/epoch${RERANK_EPOCH}"
+    CF_CKPT="outputs/rerank/rerank_deberta_large_cf_all/epoch${RERANK_EPOCH}"
     HYBRID_NAME=ftall
     OUT=outputs/checkpoint
-    require "$DENSE_CKPT/model.safetensors" "$RERANK_CKPT/model.safetensors" ;;
+    require "$DENSE_CKPT/model.safetensors" "$RERANK_CKPT/model.safetensors" "$CF_CKPT/model.safetensors" ;;
   full)
     DENSE_CKPT="outputs/full/ft_dense_all/epoch${DENSE_EPOCH}"
     RERANK_CKPT="outputs/full/rerank_deberta_large_all/epoch${RERANK_EPOCH}"
+    CF_CKPT="outputs/full/rerank_deberta_large_cf_all/epoch${RERANK_EPOCH}"
     HYBRID_NAME=ftall_full
     OUT=outputs/full ;;
 esac
 
 if [ "$MODE" != fast ]; then
   SCORES="$OUT/test_rerank_deberta_large/scores_test.npz"
+  CF_SCORES="$OUT/test_rerank_deberta_large_cf/scores_test.npz"
 
   # 1. Fixed train/dev split
   python scripts/make_split.py --data_dir "$DATA_DIR"
@@ -109,16 +115,52 @@ if [ "$MODE" != fast ]; then
     python scripts/rerank.py --data_dir "$DATA_DIR" --config configs/rerank_deberta_large.json --ckpt "$RERANK_CKPT" \
       --candidates "outputs/hybrid_${HYBRID_NAME}/candidates_test.npz" --split test --rerank_k "$RERANK_K" \
       --weight "$RERANK_WEIGHT" --chunk_size 1000 --out_dir "$OUT/test_rerank_deberta_large" --student_id "$STUDENT_ID"
+
+  if [ "$MODE" = full ]; then
+    # 10. Cross-fitted candidates on all 20k train instances (full mode only): two bi-encoders, each trained on one
+    #     half (the "train" part of its fold file, hence --train_on train16k) and used for the other half, so every
+    #     query's negatives come from a bi-encoder that did not see it. Shared with run_ablations.sh step A2.
+    python scripts/crossfit.py split --base all --data_dir "$DATA_DIR"
+    for f in 0 1; do
+      step "cross-fit bi-encoder, fold $f" "outputs/full/ft_dense/cf_all_f$f/epoch${DENSE_EPOCH}" \
+        python scripts/train_dense.py --data_dir "$DATA_DIR" --config configs/ft_dense.json \
+          --split "splits/cf_all_f$f.json" --train_on train16k --out_dir "outputs/full/ft_dense/cf_all_f$f" --resume
+      step "cross-fit candidates, fold $f" "outputs/hybrid_cf_all_f$f/metrics.json" \
+        python scripts/run_dense.py --data_dir "$DATA_DIR" --split "splits/cf_all_f$f.json" --student_id "$STUDENT_ID" \
+          --model "outputs/full/ft_dense/cf_all_f$f/epoch${DENSE_EPOCH}" --name "cf_all_f$f" \
+          --hybrid_weight "$HYBRID_WEIGHT"
+    done
+    step "cross-fit merge" "outputs/hybrid_cf_all/metrics.json" \
+      python scripts/crossfit.py merge --base all --data_dir "$DATA_DIR"
+
+    # 11. Second DeBERTa-v3-large reranker ("large-cf") on all 20k: same settings as step 6, negatives from the
+    #     cross-fitted candidates of step 10 (full mode only)
+    step "large-cf reranker training" "$CF_CKPT" \
+      python scripts/train_rerank.py --data_dir "$DATA_DIR" --config configs/rerank_deberta_large_cf.json --train_on all \
+        --resume --out_dir outputs/full/rerank_deberta_large_cf_all
+  fi
+
+  # 12. Test scores of the large-cf reranker for the same top RERANK_K candidates as step 7
+  step "large-cf reranker test scores" "$CF_SCORES" \
+    python scripts/rerank.py --data_dir "$DATA_DIR" --config configs/rerank_deberta_large_cf.json --ckpt "$CF_CKPT" \
+      --candidates "outputs/hybrid_${HYBRID_NAME}/candidates_test.npz" --split test --rerank_k "$RERANK_K" \
+      --weight "$RERANK_WEIGHT" --chunk_size 1000 --out_dir "$OUT/test_rerank_deberta_large_cf" --student_id "$STUDENT_ID"
 fi
 
-# 8. Large reranker + review-date model + review-metadata model (CPU): second final Kaggle CSV
+# 8. Large reranker + review-date model + review-metadata model (CPU): ablation CSV without dual softmax
 python scripts/date_rerank.py --data_dir "$DATA_DIR" --scores "$SCORES" \
   --weight "$RERANK_WEIGHT" --date_weight 0.5 --meta_weight 0.4 --out_dir "$OUT/large_final" --student_id "$STUDENT_ID"
 
-# 9. + dual softmax over all test queries (src/dual.py, temperature 1; CPU): the final Kaggle CSV
+# 9. + dual softmax over all test queries (src/dual.py, temperature 1; CPU): second final Kaggle CSV (large only)
 python scripts/date_rerank.py --data_dir "$DATA_DIR" --scores "$SCORES" \
   --weight "$RERANK_WEIGHT" --date_weight 0.5 --meta_weight 0.4 --dual_temperature 1 --out_dir "$OUT/dual_final" \
   --student_id "$STUDENT_ID"
 
-echo "Final submissions ($MODE mode): $OUT/dual_final/${STUDENT_ID}_final.csv (with dual softmax) and" \
-  "$OUT/large_final/${STUDENT_ID}_final.csv (without)"
+# 13. Equal-weight ensemble of the two large rerankers (z(z(large) + z(large-cf)) + 0.25 z(first stage)) + review
+#     dates + review metadata + dual softmax (CPU): the final Kaggle CSV
+python scripts/date_rerank.py --data_dir "$DATA_DIR" --scores "$SCORES" "$CF_SCORES" \
+  --weight "$RERANK_WEIGHT" --date_weight 0.5 --meta_weight 0.4 --dual_temperature 1 --out_dir "$OUT/ens_dual_final" \
+  --student_id "$STUDENT_ID"
+
+echo "Final submissions ($MODE mode): $OUT/ens_dual_final/${STUDENT_ID}_final.csv (large + large-cf) and" \
+  "$OUT/dual_final/${STUDENT_ID}_final.csv (large only); ablation without dual softmax: $OUT/large_final/"
