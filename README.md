@@ -67,7 +67,7 @@ All random seeds (Python, NumPy, PyTorch) are fixed to `42` in [`src/utils.py`](
 
 ### Reranking & Post-Processing (Top-100 Candidates, Stage-1 Weight `w = 0.25`)
 
-For stages using review dates or metadata, Dev R@10 is reported as **`exact / mix40`**: `exact` evaluates queries whose gold item is not a training product, while `mix40` simulates a 40% overlap with training products.
+For stages using review dates or metadata, Dev R@10 is reported as **`exact / mix40`**: `exact` evaluates queries whose gold item is not a training product, while `mix40` simulates a 40% overlap with training products. This `mix40` is the pooled simulation printed by `scripts/date_rerank.py --split dev`: the "every answer is a training product" pool and the "no answer is a training product" pool are scored (and dual-softmax normalised) separately and then mixed 40/60 per query, which favours dual softmax. The report additionally uses a product-consistent version (40% of the dev answers get a known history, fixed per product, and all queries are normalised together); `exact` numbers are identical in both.
 
 | Method | Dev R@10 (`exact / mix40`) | Kaggle Public R@10 |
 | :--- | :---: | :---: |
@@ -211,6 +211,9 @@ python scripts/refine_bm25.py    # Round 2: log query tf, per-field b, weights, 
 - `scripts/refine_bm25_idf.py` (Round 3) improved dev but not the untuned 16k train split, so it is not used.
 - `scripts/dense_zeroshot.py` compares zero-shot encoders, catalog field combinations, review aggregation strategies, and hybrid weights on dev and a held-out check set (`outputs/dense_zeroshot*.tsv`).
 
+### Train-Gold Penalty (Not Used)
+`scripts/postprocess.py` (`src/postprocess.py`) lowers the scores of products that are answers in `train_gold.json`. It improved the dev simulation but dropped Kaggle Public Recall@10 from `0.71608` to `0.53610`, because many test answers are training products, so it is not part of the final pipeline. The code is kept as a record of this negative result.
+
 ---
 
 ## Compliance & Verification
@@ -260,6 +263,7 @@ We only use checkpoints whose official model card or paper documents their train
 │   ├── meta.py              # Dirichlet-multinomial review-metadata model
 │   ├── dual.py              # Dual softmax post-processing
 │   ├── fusion.py            # Z-score / linear score fusion utilities
+│   ├── postprocess.py       # Train-gold penalty (negative result, not used)
 │   ├── data.py, text.py     # Dataset loading and text formatting
 │   ├── evaluate.py, submission.py, utils.py  # Metrics, CSV export, seed=42
 │   └── gpt.py               # Logged GPT-4o mini client (catalog metadata only)
