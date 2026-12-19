@@ -27,7 +27,7 @@ The other checkpoints in the folder (`rerank/rerank_deberta_all/`, `rerank/reran
 Then run from the repository root:
 
 ```bash
-bash run_all.sh              # fast (default): CPU, < 1 min  -> outputs/{ens_dual,dual,large}_final/
+bash run_all.sh              # fast (default): CPU, about 1 min  -> outputs/{ens_dual,dual,large}_final/
 bash run_all.sh checkpoint   # CUDA GPU, ~29 hrs             -> outputs/checkpoint/{ens_dual,dual,large}_final/
 bash run_all.sh full         # CUDA GPU, ~68 hrs             -> outputs/full/{ens_dual,dual,large}_final/
 ```

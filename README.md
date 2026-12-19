@@ -63,7 +63,7 @@ All random seeds (Python, NumPy, PyTorch) are fixed to `42` in [`src/utils.py`](
 | BM25 (tuned) | 0.5345 | 0.8482 | 0.5361 | 0.55040 |
 | Dense zero-shot (`facebook/contriever-msmarco`) | 0.4328 | 0.7890 | 0.4291 | 0.43700 |
 | BM25 + zero-shot dense hybrid (z-score, `1 : 0.5`) | 0.5603 | 0.8688 | 0.5644 | 0.57679 |
-| **Fine-tuned Contriever + BM25 hybrid (`1 : 2.0`)** | **0.6970** | **0.9405** | — | **0.71608** |
+| **BM25 + fine-tuned Contriever hybrid (`1 : 2.0`)** | **0.6970** | **0.9405** | — | **0.71608** |
 
 ### Reranking & Post-Processing (Top-100 Candidates, Stage-1 Weight `w = 0.25`)
 
@@ -116,7 +116,7 @@ Everything in the final pipeline is orchestrated by a single resumable script wi
 
 ```bash
 bash run_all.sh              # = fast (default)
-bash run_all.sh fast         # CPU, < 1 min
+bash run_all.sh fast         # CPU, about 1 min
 bash run_all.sh checkpoint   # CUDA GPU, ~29 hrs
 bash run_all.sh full         # CUDA GPU, ~68 hrs
 ```
@@ -125,7 +125,7 @@ Trained checkpoints and cached test reranker scores are hosted on **[Google Driv
 
 | Mode | Uses from Google Drive | Hardware | Est. Runtime | Steps Executed | Final CSVs |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| **`fast`** (default) | `outputs/test_rerank_deberta_large/scores_test.npz`<br>`outputs/test_rerank_deberta_large_cf/scores_test.npz` | CPU | **< 1 min** | 8–9, 13 | `outputs/{ens_dual,dual,large}_final/` |
+| **`fast`** (default) | `outputs/test_rerank_deberta_large/scores_test.npz`<br>`outputs/test_rerank_deberta_large_cf/scores_test.npz` | CPU | **~1 min** | 8–9, 13 | `outputs/{ens_dual,dual,large}_final/` |
 | **`checkpoint`** | `outputs/ft_dense/ft_dense_all/epoch3/`<br>`outputs/rerank/rerank_deberta_large_all/epoch2/`<br>`outputs/rerank/rerank_deberta_large_cf_all/epoch2/` | 1× RTX 6000 Ada | **~29 hrs** | 1–3, 5, 7–9, 12–13 | `outputs/checkpoint/{ens_dual,dual,large}_final/` |
 | **`full`** | *(nothing)* | 1× RTX 6000 Ada | **~68 hrs** | 1–13 | `outputs/full/{ens_dual,dual,large}_final/` |
 
@@ -134,7 +134,7 @@ Trained checkpoints and cached test reranker scores are hosted on **[Google Driv
 - `fast` reproduces the submitted CSVs byte-for-byte. `checkpoint` and `full` recompute on the GPU, so small floating-point differences between GPUs can change a few rankings.
 - An optional second argument sets the CSV file name `<name>_final.csv` (e.g. `bash run_all.sh fast myname`); the default is `studentID`. It does not change any result.
 
-> **Resume & Auto-Skip:** Within a mode, any step whose final artifact already exists is skipped, and interrupted training or test scoring resumes from its last saved state. You can safely re-run the same command after any interruption.
+> **Resume & Auto-Skip:** The script skips completed training and scoring steps where possible. It reruns the final CPU post-processing steps on each invocation.
 
 ### Step-by-Step Pipeline (`run_all.sh`)
 
@@ -156,7 +156,7 @@ Steps 1–7 and 10–12 run only in `checkpoint` and `full` mode (4, 6, 10, and 
 | 12 | Score the same top-100 test candidates with large-cf (~16h) | `scripts/rerank.py --split test --chunk_size 1000` | `test_rerank_deberta_large_cf/scores_test.npz` |
 | 13 | Equal-weight z-score ensemble of steps 7 and 12 + dates + metadata + dual softmax | `scripts/date_rerank.py --scores <large> <large-cf> --dual_temperature 1` | **`ens_dual_final/studentID_final.csv`** |
 
-> **Shared cross-fit candidates:** Step 10 writes `outputs/hybrid_cf_all/`, the same path as `run_ablations.sh` step A2. Delete it before a `full` run if you ran the ablations with the downloaded fold checkpoints and want `full` to rebuild it from scratch.
+> **Shared cross-fit candidates:** For a from-scratch full run after ablations, use a fresh clone because both scripts share fold-level embeddings, candidates, and merged outputs.
 
 > **Dev Evaluation:** Running the same training and scoring scripts with `--train_on train16k` and `--split dev` (`scripts/rerank.py --split dev`, `scripts/date_rerank.py --split dev`) reproduces the dev metrics used for hyperparameter selection.
 
@@ -242,7 +242,7 @@ We only use checkpoints whose official model card or paper documents their train
 - **Full prompt/output logs (separate files):** every request in [`gpt/prompts.jsonl`](gpt/prompts.jsonl), its response in [`gpt/outputs.jsonl`](gpt/outputs.jsonl), matched by the `call` number (890 each).
   - `scripts/gpt_expand.py --mode keywords`: review-style keywords + 1 synthetic review for 1,911 products (`gpt/expansions.jsonl`, 40 calls).
   - `scripts/gpt_expand.py --mode reviews`: 3 synthetic reviews for 33,475 non-train16k products (`gpt/synth_reviews.jsonl`, 850 calls).
-- **Final pipeline usage:** Neither synthetic expansion improved dev Recall@10 (`scripts/train_dense.py --synthetic`), so **no GPT outputs are used in the final pipeline**.
+- **Final pipeline usage:** Neither experiment showed a reliable improvement in dev Recall@10 (`scripts/train_dense.py --synthetic`), so **no GPT outputs are used in the final pipeline**.
 
 ---
 
