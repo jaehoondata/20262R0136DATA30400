@@ -229,7 +229,7 @@ We only use checkpoints whose official model card or paper documents their train
 | `microsoft/deberta-v3-base` | Same 160GB RTD pre-training as `large`; no retrieval/QA fine-tuning ([model card](https://huggingface.co/microsoft/deberta-v3-base)) | Used (Base Ablation) |
 | `google/electra-base-discriminator` | RTD pre-training on XLNet data (Wikipedia, BooksCorpus, ClueWeb, CommonCrawl, Gigaword) ([paper](https://arxiv.org/abs/2003.10555), [repo](https://github.com/google-research/electra)) | Compared only |
 | `sentence-transformers/msmarco-distilbert-base-tas-b` | DistilBERT trained on MS MARCO ([paper](https://arxiv.org/abs/2104.06967)) | Compared only |
-| `intfloat/e5-*-v2` | Training pair sources not disclosed; ruled out by TA | Excluded |
+| `intfloat/e5-*-v2` | Training pair sources not disclosed; ruled out by the professor | Excluded |
 | `intfloat/e5-base`, `e5-large` (v1) | "Others" subset ([paper](https://arxiv.org/abs/2212.03533)) draws from a collection containing Amazon QA | Excluded |
 | `sentence-transformers/all-*` | Training list includes `amazon-qa-train-pairs` | Excluded |
 | `thenlper/gte-*` | Pre-training includes Amazon QA and Amazon reviews | Excluded |
